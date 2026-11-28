@@ -1581,6 +1581,12 @@ if(${CMAKE_GENERATOR} MATCHES "^Xcode.*|^Visual Studio.*")
 endif()
 
 # Virtua NBA Recompiled: product build of the standalone frontend
+if(MINGW AND LIBRETRO)
+	# VIRTUA NBA native program's core library on Windows: asio (picoppp) uses winpthreads;
+	# link the C++ runtime statically so the DLL needs no extra runtime DLLs
+	target_link_libraries(${PROJECT_NAME} PRIVATE -lpthread)
+	target_link_options(${PROJECT_NAME} PRIVATE -static)
+endif()
 option(VNBA_PRODUCT "Build the Virtua NBA Recompiled product (standalone only)" OFF)
 if(VNBA_PRODUCT AND NOT LIBRETRO)
 	target_compile_definitions(${PROJECT_NAME} PRIVATE VNBA_PRODUCT)

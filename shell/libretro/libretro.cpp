@@ -2251,6 +2251,12 @@ bool retro_load_game(const struct retro_game_info *game)
 
 	snprintf(game_dir, sizeof(game_dir), "%s%cdc%c", dir, slash, slash);
 	snprintf(game_dir_no_slash, sizeof(game_dir_no_slash), "%s%cdc", dir, slash);
+	if (const char *d = getenv("VNBA_DATA_DIR"))
+	{
+		// VIRTUA NBA - RECOMP native program: BIOS, boot snapshots and saves live in its "data" folder
+		snprintf(game_dir, sizeof(game_dir), "%s%c", d, slash);
+		snprintf(game_dir_no_slash, sizeof(game_dir_no_slash), "%s", d);
+	}
 
 	// Per-content VMU additions START
 	// > Get save directory
@@ -3924,4 +3930,11 @@ void os_notify(const char *msg, int durationMs, const char *details)
 	retromsg.msg = msg;
 	retromsg.frames = durationMs / 17;
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &retromsg);
+}
+
+// ---- VIRTUA NBA - RECOMP native program: extra queries (exported as retro_* by link.T) ----
+size_t aot_table_count();
+extern "C" RETRO_API size_t retro_vnba_block_count()
+{
+	return aot_table_count();
 }

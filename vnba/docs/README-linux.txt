@@ -32,3 +32,6 @@ STEAMOS (Steam Deck / Legion Go S)
 This package contains nothing from the game. libvnba_game.so and data/vnba_boot_*.state are
 generated from your files: do not share them. GPL v2 license (based on Flycast).
 Source code: https://github.com/PocketLucho/Virtua-NBA---Recompilation
+
+PHASE 2 PREVIEW (experimental): ./VirtuaNBA-Native is the project's own program, with the same
+menus. It uses the same libvnba_game.so. No online play or button remapping yet.

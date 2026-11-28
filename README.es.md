@@ -62,6 +62,16 @@ Al subir una etiqueta `v*`, `.github/workflows/release.yml` compila los dos paqu
 Ver [README.md](README.md#building-from-source) y [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md).
 Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
+## Avance de la fase 2: VirtuaNBA-Native
+
+Los paquetes incluyen también `VirtuaNBA-Native` (`.exe` en Windows), el programa propio del proyecto:
+ventana, imagen OpenGL (16:9, FXAA), sonido, teclado/mando, archivo de ajustes (`vnba.ini`), estados
+guardados, trucos y los mismos menús. La emulación de la placa NAOMI sigue siendo la de Flycast, cargada
+como biblioteca (`vnba_core`), y se irá sustituyendo por partes. Usa el mismo `libvnba_game` /
+`vnba_game.dll` que genera el constructor. Aún no tiene: juego online, reasignar botones, DirectX/Vulkan.
+Teclas: flechas, Z X C V (botones 1-4), Intro (start), 5 (moneda), Esc/Tab (menú), F11 (pantalla completa).
+Mando: A B X Y = botones 1-4, Back = moneda, Guide o Back+Start = menú.
+
 ## Aspectos legales
 
 Fuentes del menú: Orbitron y Rajdhani, licencia SIL Open Font 1.1 (`core/ui/vnba/fonts`).

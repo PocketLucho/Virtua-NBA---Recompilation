@@ -32,3 +32,6 @@ PROBLEMAS
 
 Licencia GPL v2 (basado en Flycast). Código fuente:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation
+
+PRUEBA DE LA FASE 2 (experimental): VirtuaNBA-Native.exe es el programa propio del proyecto, con
+los mismos menús. Usa el mismo vnba_game.dll. Aún sin juego online ni reasignar botones.

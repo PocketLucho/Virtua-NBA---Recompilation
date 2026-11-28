@@ -1,40 +1,30 @@
-// VIRTUA NBA - RECOMP: launcher and pause menu (see vnba_menu.h).
+// VIRTUA NBA - RECOMP: launcher and pause menu (see vnba_menu.h). Emulator-independent part.
 // Drawing engine ported from Planet Harriers - Recomp (emu/ui.c, same author): a premultiplied RGBA
-// canvas drawn on the CPU with anti-aliased shapes and stb_truetype text, uploaded as an ImGui texture.
+// canvas drawn on the CPU with anti-aliased shapes and stb_truetype text.
 // Look: deep navy arena panels, basketball-orange / gold accents, light-blue details, large type.
 #include "vnba_menu.h"
-#include "ui/gui.h"
-#include "ui/imgui_driver.h"
-#include "imgui.h"
-#include "types.h"
-#include "emulator.h"
-#include "cfg/cfg.h"
-#include "cfg/option.h"
-#include "cheats.h"
-#include "input/gamepad_device.h"
-#include "hw/flashrom/nvmem.h"
-#include "hw/sh4/aot/aot_runtime.h"
-#include "oslib/i18n.h"
-#include "vnba_product.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
-#include <chrono>
+#include <iterator>
+typedef uint8_t u8;
+typedef uint32_t u32;
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "stb_truetype.h"
 #include "fonts_embed.h"
 
-void gui_vnba_savestate();
-void sdl_set_fullscreen(bool fullscreen);
-bool sdl_is_fullscreen();
-bool vnba_launcher_done;
-
 namespace {
 
+VnbaMenuHost *host;
 // ---------------------------------------------------------------- colours
 struct Col { float r, g, b; };
 const Col kGold = { 255, 206, 84 }, kOrange = { 255, 122, 26 }, kHolo = { 120, 196, 255 },
@@ -223,12 +213,7 @@ std::string fit(int f, int px, std::string s, float maxw)
 }
 
 // ---------------------------------------------------------------- language
-bool english()
-{
-	std::string l = config::UILanguage.get();
-	if (l.empty()) l = i18n::getCurrentLocale();
-	return l.rfind("es", 0) != 0;
-}
+bool english() { return host->english(); }
 #define T(es, en) (english() ? (en) : (es))
 
 // ---------------------------------------------------------------- state
@@ -236,85 +221,41 @@ VnbaMenuScreen screen = VnbaMenuScreen::Pause;
 int page = -1, sel, launchSel;
 bool subSettings;	// launcher -> settings pages
 std::string toastMsg; double toastUntil;
-float selBox[4];	// selected item in canvas coordinates: pulsed on the GPU every frame
+float selBox[4];	// selected item in canvas coordinates: pulsed by the host every frame
+std::string lastSig;
 
 enum { P_GAME, P_VIDEO, P_AUDIO, P_CHEATS, P_SYSTEM, P_N };
 enum { K_ACTION, K_CHOICE, K_TOGGLE, K_SLIDER, K_INFO };
 struct Row { int id, kind, arg; };
-enum { R_CONTINUE, R_RESET, R_SAVE, R_LOAD, R_SLOT, R_QUIT,
-	R_RES, R_WIDE, R_FXAA, R_SORT, R_API, R_VSYNC, R_FULL, R_FPS,
-	R_VOL, R_LATENCY, R_CHEAT, R_NOCHEATS,
-	R_REGION, R_LANG, R_SHOWL, R_ADVANCED };
 
 int firstPage() { return screen == VnbaMenuScreen::Pause ? P_GAME : P_VIDEO; }
 bool pageShown(int p) { return p >= firstPage() && (p != P_CHEATS || screen == VnbaMenuScreen::Pause); }	// no game loaded in the launcher
 int stepPage(int p, int d) { do p = (p + d + P_N) % P_N; while (!pageShown(p)); return p; }
 
-// ---- option helpers
-bool perPixel() { return config::RendererType == RenderType::OpenGL_OIT || config::RendererType == RenderType::Vulkan_OIT || config::RendererType == RenderType::DirectX11_OIT; }
-int apiOf(RenderType t) { return isOpenGL(t) ? 0 : isVulkan(t) ? 1 : 2; }	// 0 GL, 1 Vulkan, 2 DirectX
-std::vector<int> apis()
-{
-	std::vector<int> v;
-#ifdef _WIN32
-	v.push_back(2);
-#endif
-#ifdef USE_OPENGL
-	v.push_back(0);
-#endif
-#ifdef USE_VULKAN
-	v.push_back(1);
-#endif
-	return v;
-}
-const char *apiName(int a) { return a == 0 ? "OpenGL" : a == 1 ? "Vulkan" : "DirectX 11"; }
-void setRenderer(int api, bool pp)
-{
-	config::RendererType = api == 0 ? (pp ? RenderType::OpenGL_OIT : RenderType::OpenGL)
-			: api == 1 ? (pp ? RenderType::Vulkan_OIT : RenderType::Vulkan)
-			: (pp ? RenderType::DirectX11_OIT : RenderType::DirectX11);
-}
-const float kScales[] = { 1.f, 1.5f, 2.f, 3.f, 4.f, 5.f, 6.f, 8.f };
-int scaleIndex()
-{
-	int best = 0;
-	for (int i = 0; i < (int)std::size(kScales); i++)
-		if (std::fabs(kScales[i] * 480 - config::RenderResolution) < std::fabs(kScales[best] * 480 - config::RenderResolution)) best = i;
-	return best;
-}
-bool wideSetting() { return config::loadBool("vnba", "Widescreen", config::loadBool("config", "rend.WideScreen", true)); }
-std::vector<size_t> cheatList()
-{
-	std::vector<size_t> v;
-	for (size_t i = 0; i < cheatManager.cheatCount(); i++)
-		if (!cheatManager.cheatDescription(i).empty()) v.push_back(i);
-	return v;
-}
-
 int rows(int p, Row *r)
 {
 	int n = 0;
+	auto add = [&](int id, int kind, int arg = 0) { if (host->hasRow((VnbaRow)id)) r[n++] = { id, kind, arg }; };
 	switch (p) {
 	case P_GAME:
-		r[n++] = { R_CONTINUE, K_ACTION }; r[n++] = { R_RESET, K_ACTION };
-		r[n++] = { R_SAVE, K_ACTION }; r[n++] = { R_LOAD, K_ACTION }; r[n++] = { R_SLOT, K_CHOICE };
-		r[n++] = { R_QUIT, K_ACTION }; break;
+		add(VR_CONTINUE, K_ACTION); add(VR_RESET, K_ACTION); add(VR_SAVE, K_ACTION); add(VR_LOAD, K_ACTION);
+		add(VR_SLOT, K_CHOICE); add(VR_QUIT, K_ACTION); break;
 	case P_VIDEO:
-		r[n++] = { R_RES, K_CHOICE }; r[n++] = { R_WIDE, K_TOGGLE }; r[n++] = { R_FXAA, K_TOGGLE }; r[n++] = { R_SORT, K_TOGGLE };
-		if (apis().size() > 1) r[n++] = { R_API, K_CHOICE };
-		r[n++] = { R_VSYNC, K_TOGGLE }; r[n++] = { R_FULL, K_TOGGLE }; r[n++] = { R_FPS, K_TOGGLE }; break;
+		add(VR_RES, K_CHOICE); add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
+		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
-		r[n++] = { R_VOL, K_SLIDER }; r[n++] = { R_LATENCY, K_CHOICE }; break;
-	case P_CHEATS: {
-		std::vector<size_t> c = cheatList();
-		for (size_t i = 0; i < c.size() && n < 9; i++) r[n++] = { R_CHEAT, K_TOGGLE, (int)c[i] };
-		if (n == 0) r[n++] = { R_NOCHEATS, K_INFO };
-		break; }
+		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); break;
+	case P_CHEATS:
+		for (int i = 0; i < host->cheatCount() && n < 9; i++) add(VR_CHEAT, K_TOGGLE, i);
+		if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
+		break;
 	case P_SYSTEM:
-		r[n++] = { R_REGION, K_CHOICE }; r[n++] = { R_LANG, K_CHOICE }; r[n++] = { R_SHOWL, K_TOGGLE }; r[n++] = { R_ADVANCED, K_ACTION }; break;
+		add(VR_REGION, K_CHOICE); add(VR_LANG, K_CHOICE); add(VR_SHOWL, K_TOGGLE); add(VR_ADVANCED, K_ACTION); break;
 	}
+	if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
 	return n;
 }
+
 const char *pageName(int p)
 {
 	switch (p) {
@@ -328,28 +269,28 @@ const char *pageName(int p)
 std::string rowLabel(const Row& r)
 {
 	switch (r.id) {
-	case R_CONTINUE: return T("Continuar", "Resume");
-	case R_RESET: return T("Reiniciar la partida", "Reset the game");
-	case R_SAVE: return T("Guardar estado", "Save state");
-	case R_LOAD: return T("Cargar estado", "Load state");
-	case R_SLOT: return T("Ranura de estado", "State slot");
-	case R_QUIT: return T("Salir al escritorio", "Quit to desktop");
-	case R_RES: return T("Resolución interna", "Internal resolution");
-	case R_WIDE: return T("Panorámico 16:9", "Widescreen 16:9");
-	case R_FXAA: return T("Antialiasing (FXAA)", "Antialiasing (FXAA)");
-	case R_SORT: return T("Transparencias precisas", "Accurate transparency");
-	case R_API: return T("Gráficos", "Graphics API");
-	case R_VSYNC: return T("Sincronización vertical", "Vertical sync");
-	case R_FULL: return T("Pantalla completa", "Fullscreen");
-	case R_FPS: return T("Mostrar FPS", "Show FPS");
-	case R_VOL: return T("Volumen", "Volume");
-	case R_LATENCY: return T("Latencia del audio", "Audio latency");
-	case R_CHEAT: return cheatManager.cheatDescription(r.arg);
-	case R_NOCHEATS: return T("No hay trucos para este juego", "No cheats for this game");
-	case R_REGION: return T("País / región", "Country / region");
-	case R_LANG: return "Idioma / Language";
-	case R_SHOWL: return T("Mostrar el lanzador al iniciar", "Show the launcher at start");
-	case R_ADVANCED: return T("Ajustes avanzados (mandos, online...)", "Advanced settings (controls, online...)");
+	case VR_CONTINUE: return T("Continuar", "Resume");
+	case VR_RESET: return T("Reiniciar la partida", "Reset the game");
+	case VR_SAVE: return T("Guardar estado", "Save state");
+	case VR_LOAD: return T("Cargar estado", "Load state");
+	case VR_SLOT: return T("Ranura de estado", "State slot");
+	case VR_QUIT: return T("Salir al escritorio", "Quit to desktop");
+	case VR_RES: return T("Resolución interna", "Internal resolution");
+	case VR_WIDE: return T("Panorámico 16:9", "Widescreen 16:9");
+	case VR_FXAA: return T("Antialiasing (FXAA)", "Antialiasing (FXAA)");
+	case VR_SORT: return T("Transparencias precisas", "Accurate transparency");
+	case VR_API: return T("Gráficos", "Graphics API");
+	case VR_VSYNC: return T("Sincronización vertical", "Vertical sync");
+	case VR_FULL: return T("Pantalla completa", "Fullscreen");
+	case VR_FPS: return T("Mostrar FPS", "Show FPS");
+	case VR_VOL: return T("Volumen", "Volume");
+	case VR_LATENCY: return T("Latencia del audio", "Audio latency");
+	case VR_CHEAT: return host->cheatName(r.arg);
+	case VR_NOCHEATS: return T("No hay trucos para este juego", "No cheats for this game");
+	case VR_REGION: return T("País / región", "Country / region");
+	case VR_LANG: return "Idioma / Language";
+	case VR_SHOWL: return T("Mostrar el lanzador al iniciar", "Show the launcher at start");
+	case VR_ADVANCED: return T("Ajustes avanzados (mandos, online...)", "Advanced settings (controls, online...)");
 	}
 	return "";
 }
@@ -357,243 +298,74 @@ const char *rowHelp(const Row& r)
 {
 	bool pause = screen == VnbaMenuScreen::Pause;
 	switch (r.id) {
-	case R_CONTINUE: return T("Vuelve a la partida.", "Back to the game.");
-	case R_RESET: return T("Vuelve a empezar desde el arranque, como el botón de reset de la máquina.", "Starts again from boot, like the cabinet's reset button.");
-	case R_SAVE: return T("Guarda la partida tal como está en la ranura elegida.", "Saves the game exactly as it is in the selected slot.");
-	case R_LOAD: return T("Recupera la partida guardada en la ranura elegida.", "Restores the game saved in the selected slot.");
-	case R_SLOT: return T("Hay 10 ranuras para estados guardados.", "There are 10 slots for saved states.");
-	case R_QUIT: return T("Guarda los ajustes y cierra el programa.", "Saves the settings and closes the program.");
-	case R_RES: return T("Multiplica los 640x480 de la placa. Más alto = más nítido y más trabajo para la GPU.", "Multiplies the board's 640x480. Higher = sharper and more GPU work.");
-	case R_WIDE: return pause ? T("La cámara del juego ve en 16:9; el marcador queda en 4:3. Cambiarlo reinicia la partida.", "The game camera sees 16:9; the scoreboard stays 4:3. Changing it resets the game.")
+	case VR_CONTINUE: return T("Vuelve a la partida.", "Back to the game.");
+	case VR_RESET: return T("Vuelve a empezar desde el arranque, como el botón de reset de la máquina.", "Starts again from boot, like the cabinet's reset button.");
+	case VR_SAVE: return T("Guarda la partida tal como está en la ranura elegida.", "Saves the game exactly as it is in the selected slot.");
+	case VR_LOAD: return T("Recupera la partida guardada en la ranura elegida.", "Restores the game saved in the selected slot.");
+	case VR_SLOT: return T("Hay 10 ranuras para estados guardados.", "There are 10 slots for saved states.");
+	case VR_QUIT: return T("Guarda los ajustes y cierra el programa.", "Saves the settings and closes the program.");
+	case VR_RES: return T("Multiplica los 640x480 de la placa. Más alto = más nítido y más trabajo para la GPU.", "Multiplies the board's 640x480. Higher = sharper and more GPU work.");
+	case VR_WIDE: return pause ? T("La cámara del juego ve en 16:9; el marcador queda en 4:3. Cambiarlo reinicia la partida.", "The game camera sees 16:9; the scoreboard stays 4:3. Changing it resets the game.")
 	                          : T("La cámara del juego ve en 16:9; el marcador queda en 4:3.", "The game camera sees 16:9; the scoreboard stays 4:3.");
-	case R_FXAA: return T("Suaviza los bordes al mostrar la imagen. Con DirectX 11 y OpenGL.", "Smooths edges when the picture is shown. With DirectX 11 and OpenGL.");
-	case R_SORT: return T("Ordena las transparencias píxel a píxel como la placa real (reflejos del parqué).", "Sorts transparency per pixel like the real board (floor reflections).");
-	case R_API: return T("Cambia el motor gráfico. Si uno da problemas en tu PC, prueba otro.", "Changes the graphics backend. If one misbehaves on your PC, try another.");
-	case R_VSYNC: return T("Evita el desgarro de la imagen.", "Avoids screen tearing.");
-	case R_FULL: return T("También con F11 o Alt+Intro.", "Also with F11 or Alt+Enter.");
-	case R_FPS: return T("Muestra los fotogramas por segundo en una esquina.", "Shows the frames per second in a corner.");
-	case R_VOL: return T("Volumen general del juego.", "Overall game volume.");
-	case R_LATENCY: return T("Más bajo = sonido más inmediato; súbelo si se oyen cortes.", "Lower = more immediate sound; raise it if the sound crackles.");
-	case R_CHEAT: return T("Se aplica al momento. Los trucos se desactivan al jugar online.", "Applies immediately. Cheats are disabled when playing online.");
-	case R_NOCHEATS: return "";
-	case R_REGION: return pause ? T("Textos y avisos del país. Cambiarlo reinicia la partida.", "The country's texts and notices. Changing it resets the game.")
+	case VR_FXAA: return T("Suaviza los bordes al mostrar la imagen. Con DirectX 11 y OpenGL.", "Smooths edges when the picture is shown. With DirectX 11 and OpenGL.");
+	case VR_SORT: return T("Ordena las transparencias píxel a píxel como la placa real (reflejos del parqué).", "Sorts transparency per pixel like the real board (floor reflections).");
+	case VR_API: return T("Cambia el motor gráfico. Si uno da problemas en tu PC, prueba otro.", "Changes the graphics backend. If one misbehaves on your PC, try another.");
+	case VR_VSYNC: return T("Evita el desgarro de la imagen.", "Avoids screen tearing.");
+	case VR_FULL: return T("También con F11 o Alt+Intro.", "Also with F11 or Alt+Enter.");
+	case VR_FPS: return T("Muestra los fotogramas por segundo en una esquina.", "Shows the frames per second in a corner.");
+	case VR_VOL: return T("Volumen general del juego.", "Overall game volume.");
+	case VR_LATENCY: return T("Más bajo = sonido más inmediato; súbelo si se oyen cortes.", "Lower = more immediate sound; raise it if the sound crackles.");
+	case VR_CHEAT: return T("Se aplica al momento. Los trucos se desactivan al jugar online.", "Applies immediately. Cheats are disabled when playing online.");
+	case VR_NOCHEATS: return "";
+	case VR_REGION: return pause ? T("Textos y avisos del país. Cambiarlo reinicia la partida.", "The country's texts and notices. Changing it resets the game.")
 	                            : T("Textos y avisos del país que muestra el juego.", "The country's texts and notices shown by the game.");
-	case R_LANG: return T("Idioma de los menús de este programa.", "Language of this program's menus.");
-	case R_SHOWL: return T("Si no, el juego arranca directamente (Tab o el botón de menú abren este menú).", "Otherwise the game starts directly (Tab or the menu button open this menu).");
-	case R_ADVANCED: return T("Asignar botones, juego online (GGPO) y el resto de opciones de Flycast.", "Button mapping, online play (GGPO) and Flycast's other options.");
+	case VR_LANG: return T("Idioma de los menús de este programa.", "Language of this program's menus.");
+	case VR_SHOWL: return T("Si no, el juego arranca directamente (Tab o el botón de menú abren este menú).", "Otherwise the game starts directly (Tab or the menu button open this menu).");
+	case VR_ADVANCED: return T("Asignar botones, juego online (GGPO) y el resto de opciones de Flycast.", "Button mapping, online play (GGPO) and Flycast's other options.");
 	}
 	return "";
 }
-const char *regionName(int r)
-{
-	static const char *es[4] = { "Japón", "EE. UU.", "Exportación", "Corea" }, *e[4] = { "Japan", "USA", "Export", "Korea" };
-	return (english() ? e : es)[std::clamp(r, 0, 3)];
-}
-std::string rowValue(const Row& r)
-{
-	char v[96] = "";
-	switch (r.id) {
-	case R_SLOT: {
-		int s = config::SavestateSlot;
-		time_t d = dc_getStateCreationDate(s);
-		snprintf(v, sizeof(v), "%d  ·  %s", s + 1, d ? i18n::formatShortDateTime(d).c_str() : T("vacía", "empty"));
-		break; }
-	case R_RES: {
-		float k = kScales[scaleIndex()];
-		snprintf(v, sizeof(v), "%gx  ·  %dx%d", k, (int)((wideSetting() ? 854 : 640) * k), (int)(480 * k));
-		break; }
-	case R_API: snprintf(v, sizeof(v), "%s", apiName(apiOf(config::RendererType))); break;
-	case R_LATENCY: snprintf(v, sizeof(v), "%d ms", (int)config::AudioBufferSize * 1000 / 44100); break;
-	case R_REGION: snprintf(v, sizeof(v), "%s", regionName(config::Region)); break;
-	case R_LANG: {
-		std::string l = config::UILanguage.get();
-		snprintf(v, sizeof(v), "%s", l.empty() ? "Auto" : l == "es" ? "Español" : "English");
-		break; }
-	}
-	return v;
-}
-bool toggleOn(const Row& r)
-{
-	switch (r.id) {
-	case R_WIDE: return wideSetting();
-	case R_FXAA: return config::Fxaa;
-	case R_SORT: return perPixel();
-	case R_VSYNC: return config::VSync;
-	case R_FULL: return sdl_is_fullscreen();
-	case R_FPS: return config::ShowFPS;
-	case R_CHEAT: return cheatManager.cheatEnabled(r.arg);
-	case R_SHOWL: return vnba_menu_launcher_enabled();
-	}
-	return false;
-}
-void requestReset()
-{
-	nvmem::saveFiles();
-	emu.dc_reset(false);	// boots again from the boot snapshot of the selected region / widescreen mode
-}
-void toast(const std::string& msg) { toastMsg = msg; toastUntil = ImGui::GetTime() + 2.5; }
 
-// ---- actions
-void resume()
-{
-	GamepadDevice::load_system_mappings();
-	gui_setState(GuiState::Closed);
-}
-void save() { SaveSettings(); }
-
-void change(const Row& r, int d)	// d = -1 / +1 (0 = accept: toggles and choices go forward)
-{
-	int fwd = d ? d : 1;
-	bool pause = screen == VnbaMenuScreen::Pause;
-	auto onOff = [&](bool cur) { return d ? d > 0 : !cur; };
-	switch (r.id) {
-	case R_SLOT: config::SavestateSlot = (config::SavestateSlot + fwd + 10) % 10; break;
-	case R_RES: {
-		int i = std::clamp(scaleIndex() + fwd, 0, (int)std::size(kScales) - 1);
-		if (!d && i == scaleIndex()) i = 0;
-		config::RenderResolution = (int)(kScales[i] * 480);
-		break; }
-	case R_WIDE:
-		config::saveBool("vnba", "Widescreen", onOff(wideSetting()));
-		if (pause) { save(); requestReset(); resume(); return; }
-		break;
-	case R_FXAA: config::Fxaa = onOff(config::Fxaa); break;
-	case R_SORT: setRenderer(apiOf(config::RendererType), onOff(perPixel())); break;
-	case R_API: {
-		std::vector<int> a = apis(); int cur = apiOf(config::RendererType), i = 0;
-		for (size_t k = 0; k < a.size(); k++) if (a[k] == cur) i = (int)k;
-		i = (i + fwd + (int)a.size()) % (int)a.size();
-		setRenderer(a[i], perPixel());
-		break; }
-	case R_VSYNC: config::VSync = onOff(config::VSync); break;
-	case R_FULL: sdl_set_fullscreen(onOff(sdl_is_fullscreen())); break;
-	case R_FPS: config::ShowFPS = onOff(config::ShowFPS); break;
-	case R_VOL:
-		config::AudioVolume.set(std::clamp((int)config::AudioVolume + fwd * 10, 0, 100));
-		config::AudioVolume.calcDbPower();
-		break;
-	case R_LATENCY: {
-		static const int sizes[] = { 1024, 2048, 2822, 4096, 5644 };
-		int i = 0; for (int k = 0; k < 5; k++) if (sizes[k] <= config::AudioBufferSize) i = k;
-		i = std::clamp(i + fwd, 0, 4);
-		config::AudioBufferSize = sizes[i];
-		break; }
-	case R_CHEAT:
-		if (settings.network.online) { toast(T("No disponible online", "Not available online")); return; }
-		cheatManager.enableCheat(r.arg, onOff(cheatManager.cheatEnabled(r.arg)));
-		break;
-	case R_REGION:
-		config::Region = (config::Region + fwd + 4) % 4;
-		if (pause) { save(); requestReset(); resume(); return; }
-		break;
-	case R_LANG: {
-		std::string l = config::UILanguage.get();
-		int i = l.empty() ? 0 : l == "es" ? 1 : 2;
-		i = (i + fwd + 3) % 3;
-		config::UILanguage = i == 0 ? "" : i == 1 ? "es" : "en";
-		i18n::reloadLanguage();
-		break; }
-	case R_SHOWL: config::saveBool("vnba", "ShowLauncher", onOff(vnba_menu_launcher_enabled())); break;
-	default: return;
-	}
-	save();
-}
-
+void toast(const std::string& msg) { if (!msg.empty()) { toastMsg = msg; toastUntil = host->time() + 2.5; } }
+void change(const Row& r, int d) { toast(host->change((VnbaRow)r.id, r.arg, d)); }
 void activate(const Row& r)
 {
-	switch (r.id) {
-	case R_CONTINUE: resume(); break;
-	case R_RESET:
-		if (settings.network.online) { toast(T("No disponible online", "Not available online")); break; }
-		nvmem::saveFiles();
-		requestReset();
-		resume();
-		break;
-	case R_SAVE:
-		if (!dc_savestateAllowed()) { toast(T("Ahora no se puede guardar", "Cannot save now")); break; }
-		gui_setState(GuiState::Closed);
-		gui_vnba_savestate();
-		break;
-	case R_LOAD:
-		if (!dc_savestateAllowed() || dc_getStateCreationDate(config::SavestateSlot) == 0) { toast(T("La ranura está vacía", "The slot is empty")); break; }
-		gui_setState(GuiState::Closed);
-		dc_loadstate(config::SavestateSlot);
-		break;
-	case R_QUIT: save(); gui_stop_game(); break;
-	case R_ADVANCED: subSettings = false; gui_setState(GuiState::Settings); break;
-	default: change(r, 0); break;
-	}
+	if (r.kind == K_ACTION) toast(host->action((VnbaRow)r.id));
+	else change(r, 0);
 }
 
-// ---------------------------------------------------------------- input
-enum { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK, K_PREV, K_NEXT, K_NONE };
-int readKey()
-{
-	auto p = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, true); };
-	if (p(ImGuiKey_UpArrow) || p(ImGuiKey_GamepadDpadUp) || p(ImGuiKey_GamepadLStickUp)) return K_UP;
-	if (p(ImGuiKey_DownArrow) || p(ImGuiKey_GamepadDpadDown) || p(ImGuiKey_GamepadLStickDown)) return K_DOWN;
-	if (p(ImGuiKey_LeftArrow) || p(ImGuiKey_GamepadDpadLeft) || p(ImGuiKey_GamepadLStickLeft)) return K_LEFT;
-	if (p(ImGuiKey_RightArrow) || p(ImGuiKey_GamepadDpadRight) || p(ImGuiKey_GamepadLStickRight)) return K_RIGHT;
-	if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)
-			|| ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false)) return K_OK;
-	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)
-			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) return K_BACK;
-	// (Tab is Flycast's menu key: it opens and closes this menu)
-	// gamepad page switching read straight from the pad (ImGui only gets A/B/Y and the d-pad):
-	// X or left trigger = previous page, Y or right trigger = next page
-	static bool prevDown, nextDown;
-	const bool pDown = (kcode[0] & DC_BTN_X) == 0 || lt[0] > 0x8000;
-	const bool nDown = (kcode[0] & DC_BTN_Y) == 0 || rt[0] > 0x8000;
-	const bool pEdge = pDown && !prevDown, nEdge = nDown && !nextDown;
-	prevDown = pDown; nextDown = nDown;
-	if (pEdge) return K_PREV;
-	if (nEdge) return K_NEXT;
-	if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) return K_PREV;
-	if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)
-			) return K_NEXT;
-	return K_NONE;
-}
-
-void startGame()
-{
-	subSettings = false;
-	page = -1;
-	vnba_launcher_done = true;
-	gui_start_game(settings.content.path);
-}
 void key(int k)
 {
-	if (k == K_NONE) return;
+	if (k == VNK_NONE) return;
 	if (screen == VnbaMenuScreen::Launcher && !subSettings) {	// Start / Settings / Quit
-		if (k == K_UP) launchSel = (launchSel + 2) % 3;
-		else if (k == K_DOWN) launchSel = (launchSel + 1) % 3;
-		else if (k == K_OK) {
-			if (launchSel == 0) startGame();
+		if (k == VNK_UP) launchSel = (launchSel + 2) % 3;
+		else if (k == VNK_DOWN) launchSel = (launchSel + 1) % 3;
+		else if (k == VNK_OK) {
+			if (launchSel == 0) { subSettings = false; page = -1; host->startGame(); }
 			else if (launchSel == 1) { subSettings = true; page = P_VIDEO; sel = 0; }
-			else { save(); gui_stop_game(); }
+			else host->quit();
 		}
-		else if (k == K_BACK) launchSel = 2;
+		else if (k == VNK_BACK) launchSel = 2;
 		return;
 	}
 	Row r[12]; int n = rows(page, r);
 	sel = std::clamp(sel, 0, n - 1);
 	switch (k) {
-	case K_UP: sel = (sel + n - 1) % n; break;
-	case K_DOWN: sel = (sel + 1) % n; break;
-	case K_PREV: case K_NEXT:
-		page = stepPage(page, k == K_NEXT ? 1 : -1); sel = 0;
+	case VNK_UP: sel = (sel + n - 1) % n; break;
+	case VNK_DOWN: sel = (sel + 1) % n; break;
+	case VNK_PREV: case VNK_NEXT:
+		page = stepPage(page, k == VNK_NEXT ? 1 : -1); sel = 0;
 		break;
-	case K_LEFT: case K_RIGHT:
-		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO) key(k == K_LEFT ? K_PREV : K_NEXT);
-		else change(r[sel], k == K_LEFT ? -1 : 1);
+	case VNK_LEFT: case VNK_RIGHT:
+		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO) key(k == VNK_LEFT ? VNK_PREV : VNK_NEXT);
+		else change(r[sel], k == VNK_LEFT ? -1 : 1);
 		break;
-	case K_OK:
-		if (r[sel].kind == K_INFO) break;
-		if (r[sel].kind == K_ACTION) activate(r[sel]); else change(r[sel], 0);
+	case VNK_OK:
+		if (r[sel].kind != K_INFO) activate(r[sel]);
 		break;
-	case K_BACK:
+	case VNK_BACK:
 		if (screen == VnbaMenuScreen::Launcher) { subSettings = false; launchSel = 1; }
-		else resume();
+		else host->resume();
 		break;
 	}
 }
@@ -676,19 +448,6 @@ void panel(float x, float y, float w, float h)
 	rrect_line(x, y, w, h, 16 * S, 1.5f * S, kHolo, 0.28f);
 	rrect_h(x + 24 * S, y, w - 48 * S, 2 * S, 1 * S, kOrange, 0.0f, kGold, 0.9f);
 }
-bool padConnected(std::string *name = nullptr)
-{
-	for (int i = 0; i < GamepadDevice::GetGamepadCount(); i++) {
-		auto g = GamepadDevice::GetGamepad(i);
-		if (!g) continue;
-		std::string n = g->name();
-		if (g->unique_id().rfind("sdl_joystick_", 0) != 0)	// keyboards, mice, virtual gamepad
-			continue;
-		if (name) *name = n;
-		return true;
-	}
-	return false;
-}
 void chip(float x, float y, const char *keyName, const char *label, float *adv)
 {
 	int px = (int)(24 * S); bool arrows = !strcmp(keyName, "<>");
@@ -703,7 +462,7 @@ void footer(bool launcher)
 {
 	float y = CH - 54 * S;
 	rrect_v(0, y - 8 * S, (float)CW, 62 * S, 0, kBlack, 0.0f, kBlack, 0.55f);
-	bool pad = padConnected(); float x = 40 * S, a;
+	bool pad = host->padConnected(); float x = 40 * S, a;
 	chip(x, y, pad ? "A" : T("Intro", "Enter"), T("Aceptar", "Accept"), &a); x += a;
 	chip(x, y, pad ? "B" : "Esc", T("Volver", "Back"), &a); x += a;
 	if (!launcher) { chip(x, y, pad ? "X / Y" : "Q / E", T("Pestaña", "Tab"), &a); x += a;
@@ -770,15 +529,13 @@ void drawLauncher(double t)
 	panel(px, py, pw, ph);
 	text(F_TITLE, (int)(22 * S), px + 26 * S, py + 22 * S, T("ESTADO", "STATUS"), kHolo, 1, 0, 3 * S);
 	int fs = (int)(26 * S); float ly = py + 66 * S;
-	std::string pad;
-	bool havePad = padConnected(&pad);
-	const size_t blocks = aot_table_count();
-	std::string rom = settings.content.path; size_t sl = rom.find_last_of("/\\"); if (sl != std::string::npos) rom = rom.substr(sl + 1);
+	const VnbaMenuStatus st = host->status();
+	const bool havePad = !st.gamepad.empty();
 	struct { const char *k; std::string v; bool ok; } L[5] = {
-		{ "ROM", rom.empty() ? T("no encontrada", "not found") : rom, !rom.empty() },
-		{ T("Código", "Code"), blocks ? thousands(blocks) + T(" bloques", " blocks") : T("sin compilar", "not built"), blocks > 0 },
-		{ T("Gráficos", "Graphics"), std::string(apiName(apiOf(config::RendererType))) + (perPixel() ? T(" · por píxel", " · per pixel") : ""), true },
-		{ T("Mando", "Gamepad"), havePad ? pad : T("no conectado", "not connected"), havePad },
+		{ "ROM", st.rom.empty() ? T("no encontrada", "not found") : st.rom, !st.rom.empty() },
+		{ T("Código", "Code"), st.blocks ? thousands(st.blocks) + T(" bloques", " blocks") : T("sin compilar", "not built"), st.blocks > 0 },
+		{ T("Gráficos", "Graphics"), st.graphics, true },
+		{ T("Mando", "Gamepad"), havePad ? st.gamepad : T("no conectado", "not connected"), havePad },
 		{ T("Versión", "Version"), version(), true },
 	};
 	for (int i = 0; i < 5; i++, ly += 44 * S) {
@@ -822,13 +579,13 @@ void drawPages(double t)
 		std::string label = rowLabel(r[i]);
 		text(F_BOLD, fsz, rx0 + 22 * S, vy - fsz * 0.56f, fit(F_BOLD, fsz, label, (rx1 - rx0) * 0.55f).c_str(), lc, 1, 0, 0);
 		if (r[i].kind == K_CHOICE) {
-			std::string v = rowValue(r[i]);
+			std::string v = host->value((VnbaRow)r[i].id);
 			float w = text(F_BOLD, (int)(fsz * 0.95f), rx1 - 52 * S, vy - fsz * 0.54f, v.c_str(), s ? kGold : kText, 1, 2, 0);
 			tri(rx1 - 24 * S, vy, 10 * S, 1, s ? kOrange : kDim, 1);
 			tri(rx1 - 76 * S - w, vy, 10 * S, -1, s ? kOrange : kDim, 1);
 		}
-		else if (r[i].kind == K_TOGGLE) drawSwitch(rx1 - 16 * S, vy - 17 * S, toggleOn(r[i]));
-		else if (r[i].kind == K_SLIDER) drawSlider(rx1 - 16 * S, vy - 17 * S, config::AudioVolume, 100, s, "%");
+		else if (r[i].kind == K_TOGGLE) drawSwitch(rx1 - 16 * S, vy - 17 * S, host->toggled((VnbaRow)r[i].id, r[i].arg));
+		else if (r[i].kind == K_SLIDER) drawSlider(rx1 - 16 * S, vy - 17 * S, host->slider((VnbaRow)r[i].id), 100, s, "%");
 		else if (r[i].kind == K_ACTION && s) tri(rx1 - 30 * S, vy, 10 * S, 1, kGold, 0.75f + 0.25f * std::sin((float)t * 4));
 	}
 	// help for the selected row
@@ -837,106 +594,94 @@ void drawPages(double t)
 	footer(false);
 }
 
+std::string signature(int w, int h)
+{
+	std::string sig = std::to_string(w) + "x" + std::to_string(h) + "|" + std::to_string((int)screen) + "|" + std::to_string(page)
+			+ "|" + std::to_string(sel) + "|" + std::to_string(launchSel) + "|" + std::to_string(subSettings) + "|" + (english() ? "en" : "es")
+			+ "|" + std::to_string(host->padConnected()) + "|" + (host->time() < toastUntil ? toastMsg : "");
+	if (screen == VnbaMenuScreen::Launcher && !subSettings) {
+		VnbaMenuStatus st = host->status();
+		sig += st.rom + std::to_string(st.blocks) + st.graphics + st.gamepad;
+	}
+	else {
+		Row r[12]; int n = rows(page, r);
+		for (int i = 0; i < n; i++) {
+			sig += "|" + std::to_string(r[i].id);
+			if (r[i].kind == K_CHOICE) sig += host->value((VnbaRow)r[i].id);
+			if (r[i].kind == K_TOGGLE) sig += host->toggled((VnbaRow)r[i].id, r[i].arg) ? "1" : "0";
+			if (r[i].kind == K_SLIDER) sig += std::to_string(host->slider((VnbaRow)r[i].id));
+		}
+	}
+	return sig;
+}
+
+void enter(VnbaMenuScreen scr)
+{
+	if (scr != screen || page < 0) {
+		screen = scr;
+		page = firstPage(); sel = 0; launchSel = 0;
+		if (scr == VnbaMenuScreen::Launcher) subSettings = false;
+		lastSig.clear();
+	}
+	if (page < firstPage()) page = firstPage();
+}
+
 } // namespace
 
-bool vnba_menu_launcher_enabled()
-{
-	return config::loadBool("vnba", "ShowLauncher", true);
-}
-
-void vnba_menu_test_tick()	// VNBA_MENU_AT=<frames>: open the pause menu once (test automation)
-{
-	static int frames;
-	if (gui_state != GuiState::Closed) return;	// count game frames only
-	static const int at = getenv("VNBA_MENU_AT") ? atoi(getenv("VNBA_MENU_AT")) : -1;
-	if (at > 0 && ++frames == at)
-		gui_open_settings();
-}
+void vnba_menu_set_host(VnbaMenuHost *h) { if (h != host) { host = h; lastSig.clear(); } }
 
 void vnba_menu_reset()
 {
 	page = -1;
 	subSettings = false;
+	lastSig.clear();
 }
 
-void vnba_menu_frame(VnbaMenuScreen scr)
+void vnba_menu_key(VnbaMenuScreen scr, VnbaKey k)
 {
 	fonts_init();
-	if (scr != screen || page < 0) {
-		screen = scr;
-		page = firstPage(); sel = 0; launchSel = 0;
-		if (scr == VnbaMenuScreen::Launcher) subSettings = false;
-	}
-	if (page < firstPage()) page = firstPage();
-	key(readKey());
-	// test automation: VNBA_MENU_KEYS = digits (0 up 1 down 2 left 3 right 4 ok 5 back 6 prev 7 next), one every 20 frames
-	if (const char *k = getenv("VNBA_MENU_KEYS")) {
-		static size_t pos; static int wait = 40;
-		if (pos < strlen(k) && --wait <= 0) { wait = 20; key(k[pos++] - '0'); }
-	}
+	enter(scr);
+	key(k);
+}
 
-	// canvas: window aspect, at most 1080 lines (the GPU scales it to the window)
-	const ImVec2 ds = ImGui::GetIO().DisplaySize;
-	if (ds.x < 16 || ds.y < 16) return;
-	CH = (int)std::min(ds.y, 1080.f); CW = (int)(ds.x * CH / ds.y);
+bool vnba_menu_render(VnbaMenuScreen scr, int width, int height)
+{
+	fonts_init();
+	enter(scr);
+	if (width < 16 || height < 16) return false;
+	CH = std::min(height, 1080); CW = (int)((double)width * CH / height);
 	S = CH / 720.0f;
-	const double now = ImGui::GetTime();
-	if (gui_state == GuiState::Closed || gui_state == GuiState::Loading || gui_state == GuiState::Settings)
-		return;	// an action closed the menu this frame
-
-	ImDrawList *dl = ImGui::GetBackgroundDrawList();
-	if (screen == VnbaMenuScreen::Pause)	// the game stays visible, darkened, with a blue tint towards the bottom
-		dl->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(0, 0, 0, 158), IM_COL32(0, 0, 0, 158), IM_COL32(3, 6, 15, 204), IM_COL32(3, 6, 15, 204));
-
-	// The canvas is drawn on the CPU only when something shown changes (a full redraw takes
-	// 10-40 ms); the selection pulse is animated on the GPU.
-	std::string sig = std::to_string(CW) + "x" + std::to_string(CH) + "|" + std::to_string((int)screen) + "|" + std::to_string(page)
-			+ "|" + std::to_string(sel) + "|" + std::to_string(launchSel) + "|" + std::to_string(subSettings) + "|" + (english() ? "en" : "es")
-			+ "|" + std::to_string(padConnected()) + "|" + (now < toastUntil ? toastMsg : "");
-	if (screen == VnbaMenuScreen::Launcher && !subSettings)
-		sig += std::to_string(aot_table_count()) + apiName(apiOf(config::RendererType)) + std::to_string(perPixel());
-	else {
-		Row rr[12]; int n = rows(page, rr);
-		for (int i = 0; i < n; i++) sig += "|" + rowValue(rr[i]) + (toggleOn(rr[i]) ? "1" : "0") + std::to_string((int)config::AudioVolume);
-	}
-	static std::string lastSig;
-	static ImTextureID tex {};
-	static ImGuiDriver *texDriver;
-	if (texDriver != imguiDriver.get()) { texDriver = imguiDriver.get(); tex = ImTextureID(); }	// graphics API changed
-	const auto t0 = std::chrono::steady_clock::now();
-	if (sig != lastSig || tex == ImTextureID())
-	{
-		lastSig = sig;
-		canvas.assign((size_t)CW * CH, 0);
-		C = canvas.data();
-		if (screen == VnbaMenuScreen::Launcher && !subSettings) drawLauncher(0);
-		else drawPages(0);
-	if (!toastMsg.empty() && now < toastUntil) {
+	const std::string sig = signature(CW, CH);
+	if (sig == lastSig)
+		return false;
+	lastSig = sig;
+	canvas.assign((size_t)CW * CH, 0);
+	C = canvas.data();
+	if (screen == VnbaMenuScreen::Launcher && !subSettings) drawLauncher(0);
+	else drawPages(0);
+	if (!toastMsg.empty() && host->time() < toastUntil) {
 		int fs = (int)(28 * S); float w = text_w(F_BOLD, fs, toastMsg.c_str(), 0) + 48 * S;
 		rrect((CW - w) / 2, CH - 130 * S, w, 50 * S, 12 * S, kFrame, 0.95f);
 		rrect_line((CW - w) / 2, CH - 130 * S, w, 50 * S, 12 * S, 1.5f * S, kOrange, 0.9f);
 		text(F_BOLD, fs, CW / 2.f, CH - 122 * S, toastMsg.c_str(), kGold, 1, 1, 0);
 	}
-	// premultiplied alpha -> straight alpha for ImGui's blending
+	// premultiplied alpha -> straight alpha
 	for (u32& p : canvas) {
 		u32 a = p >> 24;
 		if (a == 0 || a == 255) continue;
 		u32 r = std::min(255u, (p & 255) * 255 / a), g = std::min(255u, ((p >> 8) & 255) * 255 / a), b = std::min(255u, ((p >> 16) & 255) * 255 / a);
 		p = r | g << 8 | b << 16 | a << 24;
 	}
-	if (getenv("VNBA_MENU_PROF")) {
-		static int n; static double acc;
-		acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-		if (++n == 120) { fprintf(stderr, "vnba menu: %.2f ms/frame (%dx%d)\n", acc / n, CW, CH); n = 0; acc = 0; }
-	}
-	imguiDriver->deleteTexture("vnba_menu");
-	tex = imguiDriver->updateTexture("vnba_menu", (const u8 *)canvas.data(), CW, CH, false);
-	}
-	if (tex == ImTextureID())
-		return;
-	dl->AddImage(tex, ImVec2(0, 0), ds);
-	// pulse of the selected item
-	const float k = ds.y / CH, pulse = 0.5f + 0.5f * std::sin((float)now * 4);
-	dl->AddRectFilled(ImVec2(selBox[0] * k, selBox[1] * k), ImVec2((selBox[0] + selBox[2]) * k, (selBox[1] + selBox[3]) * k),
-			IM_COL32(255, 160, 60, (int)(28 * pulse)), 10 * S * k);
+	return true;
+}
+
+const uint32_t *vnba_menu_pixels(int *w, int *h)
+{
+	*w = CW; *h = CH;
+	return canvas.data();
+}
+
+void vnba_menu_selection(float box[4])
+{
+	memcpy(box, selBox, sizeof(selBox));
 }

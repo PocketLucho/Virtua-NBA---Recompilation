@@ -34,7 +34,7 @@ if(NOT LIBRETRO)
             boxart/scraper.h)
 
     if(VNBA_PRODUCT)
-        target_sources(${PROJECT_NAME} PRIVATE vnba/vnba_menu.cpp vnba/vnba_menu.h)
+        target_sources(${PROJECT_NAME} PRIVATE vnba/vnba_menu.cpp vnba/vnba_menu.h vnba/vnba_menu_flycast.cpp)
     endif()
 
     if(USE_DISCORD)

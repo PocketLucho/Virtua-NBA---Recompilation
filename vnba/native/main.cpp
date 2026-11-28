@@ -1,0 +1,926 @@
+// VIRTUA NBA - RECOMP: the project's own program (phase 2, milestone 1).
+//
+// Owns everything the player touches: window, OpenGL presentation (aspect, widescreen, FXAA),
+// audio, keyboard and gamepad, configuration file, save states, cheats and the menus (shared
+// with the current program, see core/ui/vnba/vnba_menu.h). The emulation of the NAOMI board is
+// still Flycast's, loaded as a library through the libretro interface ("vnba_core"); the next
+// milestones replace it piece by piece behind this same boundary.
+//
+// Layout next to the program:
+//   vnba_core.so / vnba_core.dll   board emulation (Flycast, libretro build)
+//   libvnba_game.so / vnba_game.dll  game code recompiled from YOUR ROM by the builder
+//   roms/virnba.zip  data/naomi.zip  data/vnba_boot_*.state  data/saves/  data/states/  vnba.ini
+#include <SDL.h>
+#include "libretro.h"
+#include "ui/vnba/vnba_menu.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#define mkdir_p(p) _mkdir(p)
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#define mkdir_p(p) mkdir(p, 0755)
+#endif
+
+#define VNBA_TITLE "VIRTUA NBA - RECOMP"
+
+// ============================================================ paths and config
+static std::string exeDir;
+static std::string path(const std::string& rel) { return exeDir + "/" + rel; }
+static bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+
+struct Config
+{
+	std::map<std::string, std::string> kv;
+	std::string file;
+	void load(const std::string& f)
+	{
+		file = f;
+		FILE *fp = fopen(f.c_str(), "r");
+		if (!fp) return;
+		char line[512];
+		while (fgets(line, sizeof(line), fp)) {
+			std::string s(line);
+			while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+			size_t eq = s.find('=');
+			if (s.empty() || s[0] == '#' || eq == std::string::npos) continue;
+			kv[s.substr(0, eq)] = s.substr(eq + 1);
+		}
+		fclose(fp);
+	}
+	void save()
+	{
+		FILE *fp = fopen(file.c_str(), "w");
+		if (!fp) return;
+		fprintf(fp, "# VIRTUA NBA - RECOMP settings\n");
+		for (auto& [k, v] : kv) fprintf(fp, "%s=%s\n", k.c_str(), v.c_str());
+		fclose(fp);
+	}
+	int geti(const char *k, int def) { auto it = kv.find(k); return it == kv.end() ? def : atoi(it->second.c_str()); }
+	bool getb(const char *k, bool def) { return geti(k, def) != 0; }
+	std::string gets(const char *k, const char *def) { auto it = kv.find(k); return it == kv.end() ? def : it->second; }
+	void set(const char *k, int v) { kv[k] = std::to_string(v); }
+	void set(const char *k, const std::string& v) { kv[k] = v; }
+} cfg;
+
+static const float kScales[] = { 1.f, 1.5f, 2.f, 3.f, 4.f, 5.f, 6.f, 8.f };
+static const char *kResOpt[] = { "640x480", "960x720", "1280x960", "1920x1440", "2560x1920", "3200x2400", "3840x2880", "5120x3840" };
+static const char *kRegionOpt[] = { "Japan", "USA", "Europe", "Default" };	// NAOMI: Japan, USA, Export, Korea
+static const int kLatency[] = { 32, 48, 64, 96, 128 };	// ms of queued audio
+
+// ============================================================ core (libretro)
+struct Core
+{
+	void *lib = nullptr;
+#define CORE_FN(ret, name, args) ret (*name) args = nullptr;
+	CORE_FN(void, retro_set_environment, (retro_environment_t))
+	CORE_FN(void, retro_set_video_refresh, (retro_video_refresh_t))
+	CORE_FN(void, retro_set_audio_sample, (retro_audio_sample_t))
+	CORE_FN(void, retro_set_audio_sample_batch, (retro_audio_sample_batch_t))
+	CORE_FN(void, retro_set_input_poll, (retro_input_poll_t))
+	CORE_FN(void, retro_set_input_state, (retro_input_state_t))
+	CORE_FN(void, retro_init, (void))
+	CORE_FN(void, retro_deinit, (void))
+	CORE_FN(bool, retro_load_game, (const retro_game_info *))
+	CORE_FN(void, retro_unload_game, (void))
+	CORE_FN(void, retro_run, (void))
+	CORE_FN(void, retro_reset, (void))
+	CORE_FN(void, retro_get_system_av_info, (retro_system_av_info *))
+	CORE_FN(size_t, retro_serialize_size, (void))
+	CORE_FN(bool, retro_serialize, (void *, size_t))
+	CORE_FN(bool, retro_unserialize, (const void *, size_t))
+	CORE_FN(void *, retro_get_memory_data, (unsigned))
+	CORE_FN(size_t, retro_get_memory_size, (unsigned))
+	CORE_FN(size_t, retro_vnba_block_count, (void))
+#undef CORE_FN
+	void *sym(const char *n)
+	{
+#ifdef _WIN32
+		return (void *)GetProcAddress((HMODULE)lib, n);
+#else
+		return dlsym(lib, n);
+#endif
+	}
+	bool load(const std::string& file)
+	{
+#ifdef _WIN32
+		lib = LoadLibraryA(file.c_str());
+#else
+		lib = dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL);
+#endif
+		if (!lib) return false;
+#define GET(name) name = (decltype(name))sym(#name); if (!name && strcmp(#name, "retro_vnba_block_count")) return false;
+		GET(retro_set_environment) GET(retro_set_video_refresh) GET(retro_set_audio_sample) GET(retro_set_audio_sample_batch)
+		GET(retro_set_input_poll) GET(retro_set_input_state) GET(retro_init) GET(retro_deinit) GET(retro_load_game)
+		GET(retro_unload_game) GET(retro_run) GET(retro_reset) GET(retro_get_system_av_info) GET(retro_serialize_size)
+		GET(retro_serialize) GET(retro_unserialize) GET(retro_get_memory_data) GET(retro_get_memory_size) GET(retro_vnba_block_count)
+#undef GET
+		return true;
+	}
+} core;
+
+static bool optionsChanged;
+static retro_hw_render_callback hw {};
+static bool gameLoaded, running;	// running = the game has been started from the launcher
+static std::string romPath;
+
+// ============================================================ OpenGL
+#define GLFN(ret, name, args) typedef ret (APIENTRY *PFN_##name) args; static PFN_##name name;
+typedef unsigned int GLenum; typedef unsigned int GLuint; typedef int GLint; typedef int GLsizei; typedef float GLfloat;
+typedef unsigned int GLbitfield; typedef char GLchar; typedef unsigned char GLboolean; typedef ptrdiff_t GLsizeiptr;
+#ifndef APIENTRY
+#define APIENTRY
+#endif
+GLFN(void, glGenFramebuffers, (GLsizei, GLuint *)) GLFN(void, glBindFramebuffer, (GLenum, GLuint))
+GLFN(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) GLFN(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
+GLFN(void, glGenRenderbuffers, (GLsizei, GLuint *)) GLFN(void, glBindRenderbuffer, (GLenum, GLuint))
+GLFN(void, glRenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) GLFN(GLenum, glCheckFramebufferStatus, (GLenum))
+GLFN(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) GLFN(void, glDeleteRenderbuffers, (GLsizei, const GLuint *))
+GLFN(void, glGenTextures, (GLsizei, GLuint *)) GLFN(void, glBindTexture, (GLenum, GLuint)) GLFN(void, glDeleteTextures, (GLsizei, const GLuint *))
+GLFN(void, glTexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *))
+GLFN(void, glTexParameteri, (GLenum, GLenum, GLint)) GLFN(void, glViewport, (GLint, GLint, GLsizei, GLsizei))
+GLFN(void, glClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) GLFN(void, glClear, (GLbitfield))
+GLFN(GLuint, glCreateShader, (GLenum)) GLFN(void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *))
+GLFN(void, glCompileShader, (GLuint)) GLFN(void, glGetShaderiv, (GLuint, GLenum, GLint *)) GLFN(void, glGetShaderInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *))
+GLFN(GLuint, glCreateProgram, (void)) GLFN(void, glAttachShader, (GLuint, GLuint)) GLFN(void, glLinkProgram, (GLuint))
+GLFN(void, glUseProgram, (GLuint)) GLFN(GLint, glGetUniformLocation, (GLuint, const GLchar *))
+GLFN(void, glUniform1i, (GLint, GLint)) GLFN(void, glUniform2f, (GLint, GLfloat, GLfloat)) GLFN(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat))
+GLFN(void, glGenVertexArrays, (GLsizei, GLuint *)) GLFN(void, glBindVertexArray, (GLuint)) GLFN(void, glDrawArrays, (GLenum, GLint, GLsizei))
+GLFN(void, glEnable, (GLenum)) GLFN(void, glDisable, (GLenum)) GLFN(void, glBlendFunc, (GLenum, GLenum)) GLFN(void, glActiveTexture, (GLenum))
+GLFN(void, glPixelStorei, (GLenum, GLint)) GLFN(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))
+GLFN(void, glColorMask, (GLboolean, GLboolean, GLboolean, GLboolean))
+#undef GLFN
+enum : GLenum {
+	GL_FRAMEBUFFER = 0x8D40, GL_RENDERBUFFER = 0x8D41, GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A,
+	GL_DEPTH24_STENCIL8 = 0x88F0, GL_FRAMEBUFFER_COMPLETE = 0x8CD5, GL_TEXTURE_2D = 0x0DE1, GL_RGBA = 0x1908, GL_RGBA8 = 0x8058,
+	GL_UNSIGNED_BYTE = 0x1401, GL_TEXTURE_MIN_FILTER = 0x2801, GL_TEXTURE_MAG_FILTER = 0x2800, GL_LINEAR = 0x2601,
+	GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803, GL_CLAMP_TO_EDGE = 0x812F, GL_COLOR_BUFFER_BIT = 0x4000,
+	GL_VERTEX_SHADER = 0x8B31, GL_FRAGMENT_SHADER = 0x8B30, GL_COMPILE_STATUS = 0x8B81, GL_TRIANGLE_STRIP = 0x0005,
+	GL_BLEND = 0x0BE2, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_TEXTURE0 = 0x84C0, GL_SCISSOR_TEST = 0x0C11,
+	GL_DEPTH_TEST = 0x0B71, GL_STENCIL_TEST = 0x0B90, GL_CULL_FACE = 0x0B44, GL_UNPACK_ROW_LENGTH = 0x0CF2, GL_PACK_ALIGNMENT = 0x0D05,
+	GL_UNPACK_ALIGNMENT = 0x0CF5, GL_TRUE = 1,
+};
+static bool loadGL()
+{
+#define L(name) name = (PFN_##name)SDL_GL_GetProcAddress(#name); if (!name) { fprintf(stderr, "GL: missing %s\n", #name); return false; }
+	L(glGenFramebuffers) L(glBindFramebuffer) L(glFramebufferTexture2D) L(glFramebufferRenderbuffer) L(glGenRenderbuffers)
+	L(glBindRenderbuffer) L(glRenderbufferStorage) L(glCheckFramebufferStatus) L(glDeleteFramebuffers) L(glDeleteRenderbuffers)
+	L(glGenTextures) L(glBindTexture) L(glDeleteTextures) L(glTexImage2D) L(glTexParameteri) L(glViewport) L(glClearColor) L(glClear)
+	L(glCreateShader) L(glShaderSource) L(glCompileShader) L(glGetShaderiv) L(glGetShaderInfoLog) L(glCreateProgram) L(glAttachShader)
+	L(glLinkProgram) L(glUseProgram) L(glGetUniformLocation) L(glUniform1i) L(glUniform2f) L(glUniform4f) L(glGenVertexArrays)
+	L(glBindVertexArray) L(glDrawArrays) L(glEnable) L(glDisable) L(glBlendFunc) L(glActiveTexture) L(glPixelStorei) L(glReadPixels)
+	L(glColorMask)
+#undef L
+	return true;
+}
+
+static SDL_Window *window;
+static SDL_GLContext glctx;
+static GLuint fbo, fboTex, fboDepth, vao, progCopy, progFxaa, progColor, menuTex;
+static int fboW, fboH, frameW = 640, frameH = 480;
+
+static const char *kVS = R"(#version 330 core
+uniform vec4 dst;	// x0 y0 x1 y1 in NDC
+uniform vec4 src;	// u0 v0 u1 v1
+out vec2 uv;
+void main() {
+	vec2 t = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+	gl_Position = vec4(mix(dst.xy, dst.zw, t), 0.0, 1.0);
+	uv = mix(src.xy, src.zw, t);
+})";
+static const char *kFSCopy = R"(#version 330 core
+uniform sampler2D tex; in vec2 uv; out vec4 color;
+void main() { color = texture(tex, uv); })";
+// FXAA 3.11 (quality preset ~12), as in the current program's final blit
+static const char *kFSFxaa = R"(#version 330 core
+uniform sampler2D tex; uniform vec2 texel; in vec2 uv; out vec4 color;
+float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+	vec3 rgbM = texture(tex, uv).rgb;
+	float lM = lum(rgbM);
+	float lN = lum(textureOffset(tex, uv, ivec2(0, 1)).rgb), lS = lum(textureOffset(tex, uv, ivec2(0, -1)).rgb);
+	float lE = lum(textureOffset(tex, uv, ivec2(1, 0)).rgb), lW = lum(textureOffset(tex, uv, ivec2(-1, 0)).rgb);
+	float lMin = min(lM, min(min(lN, lS), min(lE, lW))), lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+	float range = lMax - lMin;
+	if (range < max(0.0312, lMax * 0.125)) { color = vec4(rgbM, 1.0); return; }
+	float lNW = lum(textureOffset(tex, uv, ivec2(-1, 1)).rgb), lNE = lum(textureOffset(tex, uv, ivec2(1, 1)).rgb);
+	float lSW = lum(textureOffset(tex, uv, ivec2(-1, -1)).rgb), lSE = lum(textureOffset(tex, uv, ivec2(1, -1)).rgb);
+	vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+	float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+	float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+	dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * texel;
+	vec3 a = 0.5 * (texture(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+	vec3 b = a * 0.5 + 0.25 * (texture(tex, uv - dir * 0.5).rgb + texture(tex, uv + dir * 0.5).rgb);
+	float lB = lum(b);
+	color = vec4((lB < lMin || lB > lMax) ? a : b, 1.0);
+})";
+
+static GLuint compile(const char *fs)
+{
+	auto sh = [](GLenum type, const char *src) {
+		GLuint s = glCreateShader(type);
+		glShaderSource(s, 1, &src, nullptr);
+		glCompileShader(s);
+		GLint ok = 0; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+		if (!ok) { char log[1024]; glGetShaderInfoLog(s, sizeof(log), nullptr, log); fprintf(stderr, "shader: %s\n", log); }
+		return s;
+	};
+	GLuint p = glCreateProgram();
+	glAttachShader(p, sh(GL_VERTEX_SHADER, kVS));
+	glAttachShader(p, sh(GL_FRAGMENT_SHADER, fs));
+	glLinkProgram(p);
+	return p;
+}
+
+static void ensureFbo(int w, int h)
+{
+	if (w <= fboW && h <= fboH && fbo) return;
+	w = std::max(w, fboW); h = std::max(h, fboH);
+	if (fbo) { glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &fboTex); glDeleteRenderbuffers(1, &fboDepth); }
+	glGenTextures(1, &fboTex);
+	glBindTexture(GL_TEXTURE_2D, fboTex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenRenderbuffers(1, &fboDepth);
+	glBindRenderbuffer(GL_RENDERBUFFER, fboDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+	glGenFramebuffers(1, &fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fboTex, 0);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, fboDepth);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "FBO incomplete\n");
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	fboW = w; fboH = h;
+}
+
+static void quad(GLuint prog, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1)
+{
+	glUseProgram(prog);
+	glUniform4f(glGetUniformLocation(prog, "dst"), x0, y0, x1, y1);
+	glUniform4f(glGetUniformLocation(prog, "src"), u0, v0, u1, v1);
+	glBindVertexArray(vao);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+// ============================================================ audio
+static SDL_AudioDeviceID audioDev;
+static std::vector<int16_t> audioBuf;
+static void audioSample(int16_t l, int16_t r) { audioBuf.push_back(l); audioBuf.push_back(r); }
+static size_t audioBatch(const int16_t *d, size_t frames) { audioBuf.insert(audioBuf.end(), d, d + frames * 2); return frames; }
+
+// ============================================================ input
+static SDL_GameController *pad;
+static uint16_t padBits;	// libretro joypad bitmask (keyboard | gamepad)
+static uint16_t keyBits;
+static bool menuOpen;
+static void openPad()
+{
+	if (pad) return;
+	for (int i = 0; i < SDL_NumJoysticks(); i++)
+		if (SDL_IsGameController(i) && (pad = SDL_GameControllerOpen(i)) != nullptr) break;
+}
+static uint16_t readPad()
+{
+	if (!pad) return 0;
+	uint16_t b = 0;
+	auto btn = [](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(pad, x) != 0; };
+	auto bit = [&](int id, bool on) { if (on) b |= 1 << id; };
+	// face buttons in arcade order: A = button 1 (shoot), B = 2 (pass), X = 3, Y = 4
+	bit(RETRO_DEVICE_ID_JOYPAD_B, btn(SDL_CONTROLLER_BUTTON_A));
+	bit(RETRO_DEVICE_ID_JOYPAD_A, btn(SDL_CONTROLLER_BUTTON_B));
+	bit(RETRO_DEVICE_ID_JOYPAD_Y, btn(SDL_CONTROLLER_BUTTON_X));
+	bit(RETRO_DEVICE_ID_JOYPAD_X, btn(SDL_CONTROLLER_BUTTON_Y));
+	bit(RETRO_DEVICE_ID_JOYPAD_L, btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
+	bit(RETRO_DEVICE_ID_JOYPAD_R, btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER));
+	bit(RETRO_DEVICE_ID_JOYPAD_START, btn(SDL_CONTROLLER_BUTTON_START));
+	bit(RETRO_DEVICE_ID_JOYPAD_SELECT, btn(SDL_CONTROLLER_BUTTON_BACK));	// coin
+	const int ax = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), ay = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+	bit(RETRO_DEVICE_ID_JOYPAD_UP, btn(SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -16000);
+	bit(RETRO_DEVICE_ID_JOYPAD_DOWN, btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > 16000);
+	bit(RETRO_DEVICE_ID_JOYPAD_LEFT, btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -16000);
+	bit(RETRO_DEVICE_ID_JOYPAD_RIGHT, btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > 16000);
+	bit(RETRO_DEVICE_ID_JOYPAD_L2, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000);
+	bit(RETRO_DEVICE_ID_JOYPAD_R2, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000);
+	return b;
+}
+static int keyToJoy(SDL_Scancode s)
+{
+	switch (s) {
+	case SDL_SCANCODE_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
+	case SDL_SCANCODE_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
+	case SDL_SCANCODE_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
+	case SDL_SCANCODE_RIGHT: return RETRO_DEVICE_ID_JOYPAD_RIGHT;
+	case SDL_SCANCODE_Z: return RETRO_DEVICE_ID_JOYPAD_B;	// button 1
+	case SDL_SCANCODE_X: return RETRO_DEVICE_ID_JOYPAD_A;	// button 2
+	case SDL_SCANCODE_C: return RETRO_DEVICE_ID_JOYPAD_Y;	// button 3
+	case SDL_SCANCODE_V: return RETRO_DEVICE_ID_JOYPAD_X;	// button 4
+	case SDL_SCANCODE_RETURN: return RETRO_DEVICE_ID_JOYPAD_START;
+	case SDL_SCANCODE_5: return RETRO_DEVICE_ID_JOYPAD_SELECT;	// coin
+	case SDL_SCANCODE_F2: return RETRO_DEVICE_ID_JOYPAD_L3;	// test
+	case SDL_SCANCODE_F3: return RETRO_DEVICE_ID_JOYPAD_R3;	// service
+	default: return -1;
+	}
+}
+
+// ============================================================ libretro callbacks
+static void logCb(enum retro_log_level level, const char *fmt, ...)
+{
+	if (level < RETRO_LOG_WARN && !getenv("VNBA_VERBOSE")) return;
+	va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+}
+static uintptr_t getFb() { return fbo; }
+static retro_proc_address_t getProc(const char *s) { return (retro_proc_address_t)SDL_GL_GetProcAddress(s); }
+
+static std::string dataDir, saveDir;
+static std::map<std::string, std::string> coreOptions()
+{
+	std::map<std::string, std::string> o;
+	o["reicast_internal_resolution"] = kResOpt[std::clamp(cfg.geti("res", 2), 0, 7)];
+	o["reicast_widescreen_hack"] = cfg.getb("widescreen", true) ? "enabled" : "disabled";
+	o["reicast_alpha_sorting"] = cfg.getb("per_pixel", true) ? "per-pixel (accurate)" : "per-triangle (normal)";
+	o["reicast_oit_layers"] = "64";
+	o["reicast_region"] = kRegionOpt[std::clamp(cfg.geti("region", 1), 0, 3)];
+	o["reicast_threaded_rendering"] = "enabled";
+	o["reicast_anisotropic_filtering"] = "4";
+	o["reicast_enable_rttb"] = "disabled";
+	return o;
+}
+static bool envCb(unsigned cmd, void *data)
+{
+	switch (cmd) {
+	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((retro_log_callback *)data)->log = logCb; return true;
+	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: *(const char **)data = dataDir.c_str(); return true;
+	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = saveDir.c_str(); return true;
+	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: return true;
+	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *(unsigned *)data = RETRO_HW_CONTEXT_OPENGL_CORE; return true;
+	case RETRO_ENVIRONMENT_SET_HW_RENDER: {
+		auto *h = (retro_hw_render_callback *)data;
+		if (h->context_type != RETRO_HW_CONTEXT_OPENGL_CORE && h->context_type != RETRO_HW_CONTEXT_OPENGL) return false;
+		h->get_current_framebuffer = getFb;
+		h->get_proc_address = getProc;
+		hw = *h;
+		return true; }
+	case RETRO_ENVIRONMENT_GET_VARIABLE: {
+		auto *v = (retro_variable *)data;
+		static std::map<std::string, std::string> o;
+		o = coreOptions();
+		auto it = o.find(v->key);
+		if (it == o.end()) return false;
+		v->value = it->second.c_str();
+		return true; }
+	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool *)data = optionsChanged; optionsChanged = false; return true;
+	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: return true;
+	case RETRO_ENVIRONMENT_SET_GEOMETRY: return true;
+	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+		auto *av = (retro_system_av_info *)data;
+		ensureFbo(av->geometry.max_width, av->geometry.max_height);
+		return true; }
+	case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: *(unsigned *)data = 0; return true;
+	case RETRO_ENVIRONMENT_GET_LANGUAGE: *(unsigned *)data = RETRO_LANGUAGE_ENGLISH; return true;
+	default: return false;
+	}
+}
+static void videoCb(const void *data, unsigned w, unsigned h, size_t)
+{
+	if (data == RETRO_HW_FRAME_BUFFER_VALID) { frameW = (int)w; frameH = (int)h; }
+}
+static void inputPoll() {}
+static int16_t inputState(unsigned port, unsigned device, unsigned, unsigned id)
+{
+	if (port != 0 || device != RETRO_DEVICE_JOYPAD || menuOpen) return 0;
+	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)padBits;
+	return (padBits >> id) & 1;
+}
+
+// ============================================================ game control
+static void applyWidescreenEnv()
+{
+	// the recompiled game's native widescreen ("stretch": camera 16:9, scoreboard 4:3)
+#ifdef _WIN32
+	_putenv_s("VNBA_WS_MODE", cfg.getb("widescreen", true) ? "stretch" : "off");
+#else
+	setenv("VNBA_WS_MODE", cfg.getb("widescreen", true) ? "stretch" : "off", 1);
+#endif
+}
+static void resetGame()
+{
+	applyWidescreenEnv();
+	optionsChanged = true;
+	core.retro_reset();
+}
+static std::string statePath(int slot) { return saveDir + "/states/slot" + std::to_string(slot + 1) + ".state"; }
+static bool saveState(int slot)
+{
+	size_t n = core.retro_serialize_size();
+	std::vector<uint8_t> buf(n);
+	if (!n || !core.retro_serialize(buf.data(), n)) return false;
+	mkdir_p((saveDir + "/states").c_str());
+	FILE *f = fopen(statePath(slot).c_str(), "wb");
+	if (!f) return false;
+	fwrite(buf.data(), 1, n, f); fclose(f);
+	return true;
+}
+static bool loadState(int slot)
+{
+	FILE *f = fopen(statePath(slot).c_str(), "rb");
+	if (!f) return false;
+	std::vector<uint8_t> buf;
+	uint8_t tmp[65536]; size_t r;
+	while ((r = fread(tmp, 1, sizeof(tmp), f)) > 0) buf.insert(buf.end(), tmp, tmp + r);
+	fclose(f);
+	return core.retro_unserialize(buf.data(), buf.size());
+}
+static time_t stateTime(int slot) { struct stat st; return stat(statePath(slot).c_str(), &st) == 0 ? st.st_mtime : 0; }
+
+// built-in cheats: values kept in place every frame (NAOMI main RAM at 0x0C000000)
+struct Cheat { const char *es, *en; uint32_t addr; uint32_t value; int size; };
+static const Cheat kCheats[] = {
+	{ "Reloj del cuarto infinito", "Infinite quarter clock", 0x00198068, 7200, 4 },
+	{ "Reloj de posesión infinito", "Infinite shot clock", 0x0019E008, 1440, 4 },
+};
+static void applyCheats()
+{
+	uint8_t *ram = (uint8_t *)core.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+	size_t sz = core.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+	if (!ram) return;
+	for (size_t i = 0; i < std::size(kCheats); i++) {
+		if (!cfg.getb(("cheat" + std::to_string(i)).c_str(), false)) continue;
+		const Cheat& c = kCheats[i];
+		if (c.addr + c.size > sz) continue;
+		uint32_t cur; memcpy(&cur, ram + c.addr, 4);
+		if (cur != 0) memcpy(ram + c.addr, &c.value, c.size);	// only while a clock is running
+	}
+}
+
+static bool quitRequested;
+static void setFullscreen(bool on)
+{
+	SDL_SetWindowFullscreen(window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+	SDL_ShowCursor(on ? SDL_DISABLE : SDL_ENABLE);
+	cfg.set("fullscreen", on); cfg.save();
+}
+
+static void messageBox(const char *text)
+{
+	fprintf(stderr, "%s\n", text);
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, VNBA_TITLE, text, window);
+}
+
+// ============================================================ menu host
+class NativeHost : public VnbaMenuHost
+{
+	std::string T(const char *es, const char *en) { return english() ? en : es; }
+public:
+	bool english() override
+	{
+		std::string l = cfg.gets("lang", "");
+		if (l.empty()) {
+			char **loc = nullptr;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+			SDL_Locale *ls = SDL_GetPreferredLocales();
+			if (ls) { l = ls[0].language ? ls[0].language : ""; SDL_free(ls); }
+#endif
+			(void)loc;
+		}
+		return l.rfind("es", 0) != 0;
+	}
+	bool hasRow(VnbaRow row) override { return row != VR_API && row != VR_ADVANCED && row != VR_FPS; }
+	int cheatCount() override { return (int)std::size(kCheats); }
+	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
+	std::string value(VnbaRow row) override
+	{
+		char v[96] = "";
+		switch (row) {
+		case VR_SLOT: {
+			int s = cfg.geti("slot", 0);
+			time_t t = stateTime(s);
+			char d[32] = "";
+			if (t) strftime(d, sizeof(d), "%d/%m %H:%M", localtime(&t));
+			snprintf(v, sizeof(v), "%d  ·  %s", s + 1, t ? d : T("vacía", "empty").c_str());
+			break; }
+		case VR_RES: {
+			float k = kScales[std::clamp(cfg.geti("res", 2), 0, 7)];
+			snprintf(v, sizeof(v), "%gx  ·  %dx%d", k, (int)((cfg.getb("widescreen", true) ? 854 : 640) * k), (int)(480 * k));
+			break; }
+		case VR_LATENCY: snprintf(v, sizeof(v), "%d ms", kLatency[std::clamp(cfg.geti("latency", 2), 0, 4)]); break;
+		case VR_REGION: {
+			static const char *es[4] = { "Japón", "EE. UU.", "Exportación", "Corea" }, *e[4] = { "Japan", "USA", "Export", "Korea" };
+			snprintf(v, sizeof(v), "%s", (english() ? e : es)[std::clamp(cfg.geti("region", 1), 0, 3)]);
+			break; }
+		case VR_LANG: {
+			std::string l = cfg.gets("lang", "");
+			snprintf(v, sizeof(v), "%s", l.empty() ? "Auto" : l == "es" ? "Español" : "English");
+			break; }
+		default: break;
+		}
+		return v;
+	}
+	bool toggled(VnbaRow row, int arg) override
+	{
+		switch (row) {
+		case VR_WIDE: return cfg.getb("widescreen", true);
+		case VR_FXAA: return cfg.getb("fxaa", false);
+		case VR_SORT: return cfg.getb("per_pixel", true);
+		case VR_VSYNC: return cfg.getb("vsync", true);
+		case VR_FULL: return (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+		case VR_CHEAT: return cfg.getb(("cheat" + std::to_string(arg)).c_str(), false);
+		case VR_SHOWL: return cfg.getb("show_launcher", true);
+		default: return false;
+		}
+	}
+	int slider(VnbaRow) override { return cfg.geti("volume", 100); }
+	std::string change(VnbaRow row, int arg, int d) override
+	{
+		int fwd = d ? d : 1;
+		auto onOff = [&](bool cur) { return d ? d > 0 : !cur; };
+		std::string msg;
+		switch (row) {
+		case VR_SLOT: cfg.set("slot", (cfg.geti("slot", 0) + fwd + 10) % 10); break;
+		case VR_RES: {
+			int i = cfg.geti("res", 2), n = std::clamp(i + fwd, 0, 7);
+			if (!d && n == i) n = 0;
+			cfg.set("res", n); optionsChanged = true;
+			break; }
+		case VR_WIDE:
+			cfg.set("widescreen", onOff(cfg.getb("widescreen", true)));
+			if (running) { cfg.save(); resetGame(); resume(); return ""; }
+			applyWidescreenEnv(); optionsChanged = true;
+			break;
+		case VR_FXAA: cfg.set("fxaa", onOff(cfg.getb("fxaa", false))); break;
+		case VR_SORT:
+			cfg.set("per_pixel", onOff(cfg.getb("per_pixel", true)));
+			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
+			break;
+		case VR_VSYNC: cfg.set("vsync", onOff(cfg.getb("vsync", true))); SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0); break;
+		case VR_FULL: setFullscreen(onOff((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)); return "";
+		case VR_VOL: cfg.set("volume", std::clamp(cfg.geti("volume", 100) + fwd * 10, 0, 100)); break;
+		case VR_LATENCY: cfg.set("latency", std::clamp(cfg.geti("latency", 2) + fwd, 0, 4)); break;
+		case VR_CHEAT: { std::string k = "cheat" + std::to_string(arg); cfg.set(k.c_str(), onOff(cfg.getb(k.c_str(), false))); break; }
+		case VR_REGION:
+			cfg.set("region", (cfg.geti("region", 1) + fwd + 4) % 4);
+			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
+			break;
+		case VR_LANG: {
+			std::string l = cfg.gets("lang", "");
+			int i = l.empty() ? 0 : l == "es" ? 1 : 2;
+			i = (i + fwd + 3) % 3;
+			cfg.set("lang", std::string(i == 0 ? "" : i == 1 ? "es" : "en"));
+			break; }
+		case VR_SHOWL: cfg.set("show_launcher", onOff(cfg.getb("show_launcher", true))); break;
+		default: return "";
+		}
+		cfg.save();
+		return msg;
+	}
+	std::string action(VnbaRow row) override
+	{
+		switch (row) {
+		case VR_CONTINUE: resume(); break;
+		case VR_RESET: resetGame(); resume(); break;
+		case VR_SAVE:
+			if (!saveState(cfg.geti("slot", 0))) return T("No se ha podido guardar", "Could not save");
+			resume();
+			break;
+		case VR_LOAD:
+			if (!loadState(cfg.geti("slot", 0))) return T("La ranura está vacía", "The slot is empty");
+			resume();
+			break;
+		case VR_QUIT: quit(); break;
+		default: break;
+		}
+		return "";
+	}
+	VnbaMenuStatus status() override
+	{
+		VnbaMenuStatus s;
+		if (exists(romPath)) s.rom = "virnba.zip";
+		s.blocks = core.retro_vnba_block_count ? core.retro_vnba_block_count() : 0;
+		s.graphics = std::string("OpenGL") + (cfg.getb("per_pixel", true) ? T(" · por píxel", " · per pixel") : "");
+		if (pad) s.gamepad = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Gamepad";
+		return s;
+	}
+	bool padConnected() override { return pad != nullptr; }
+	void startGame() override
+	{
+		if (!gameLoaded || !core.retro_vnba_block_count || core.retro_vnba_block_count() == 0) {
+			messageBox(T("Falta el código del juego: ejecuta build_game una vez.", "The game code is missing: run build_game once.").c_str());
+			return;
+		}
+		running = true; menuOpen = false;
+	}
+	void quit() override { cfg.save(); quitRequested = true; }
+	void resume() override { menuOpen = false; }
+	double time() override { return SDL_GetTicks() / 1000.0; }
+} host;
+
+// ============================================================ main
+static std::string findExeDir(const char *argv0)
+{
+	char *b = SDL_GetBasePath();
+	std::string d = b ? b : ".";
+	if (b) SDL_free(b);
+	while (!d.empty() && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+	(void)argv0;
+	return d;
+}
+static void message(const std::string& es, const std::string& en)
+{
+	std::string m = es + "\n\n" + en;
+	fprintf(stderr, "%s\n", m.c_str());
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, VNBA_TITLE, m.c_str(), window);
+}
+
+int main(int argc, char **argv)
+{
+	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+	exeDir = findExeDir(argv[0]);
+	cfg.load(path("vnba.ini"));
+	dataDir = path("data");
+	saveDir = path("data/saves");
+	mkdir_p(dataDir.c_str()); mkdir_p(saveDir.c_str());
+	romPath = path("roms/virnba.zip");
+	if (!exists(romPath) && exists(path("virnba.zip"))) romPath = path("virnba.zip");
+	const bool generating = getenv("VNBA_GENERATE") != nullptr;
+#ifdef _WIN32
+	_putenv_s("VNBA_DATA_DIR", dataDir.c_str());
+#else
+	setenv("VNBA_DATA_DIR", dataDir.c_str(), 1);
+#endif
+	applyWidescreenEnv();
+
+	// window + OpenGL 4.3 core (per-pixel sorting), 3.3 core otherwise
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+	const Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (generating ? SDL_WINDOW_HIDDEN : 0);
+	const int ww = cfg.geti("window_w", 1280), wh = cfg.geti("window_h", 720);
+	for (int v : { 43, 33 }) {
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, v / 10);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, v % 10);
+		window = SDL_CreateWindow(VNBA_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
+		if (window && (glctx = SDL_GL_CreateContext(window)) != nullptr) break;
+		if (window) { SDL_DestroyWindow(window); window = nullptr; }
+		if (v == 43) cfg.set("per_pixel", 0);	// no OpenGL 4.3: per-triangle sorting
+	}
+	if (!window || !glctx || !loadGL()) { message("No se ha podido iniciar OpenGL 3.3.", "Could not start OpenGL 3.3."); return 1; }
+	SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0);
+	if (cfg.getb("fullscreen", false)) setFullscreen(true);
+	glGenVertexArrays(1, &vao);
+	progCopy = compile(kFSCopy); progFxaa = compile(kFSFxaa);
+	progColor = compile(R"(#version 330 core
+uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
+	glGenTextures(1, &menuTex);
+	glBindTexture(GL_TEXTURE_2D, menuTex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	ensureFbo(640, 480);
+	vnba_menu_set_host(&host);
+	openPad();
+
+	// board emulation library
+#ifdef _WIN32
+	const std::string corePath = path("vnba_core.dll");
+#else
+	const std::string corePath = getenv("VNBA_CORE") ? getenv("VNBA_CORE") : path("vnba_core.so");
+#endif
+	if (!core.load(corePath)) {
+		message("Falta " + corePath + " o está dañado.", corePath + " is missing or damaged.");
+		return 1;
+	}
+	core.retro_set_environment(envCb);
+	core.retro_set_video_refresh(videoCb);
+	core.retro_set_audio_sample(audioSample);
+	core.retro_set_audio_sample_batch(audioBatch);
+	core.retro_set_input_poll(inputPoll);
+	core.retro_set_input_state(inputState);
+	core.retro_init();
+
+	if (!exists(romPath))
+		message("No se encuentra roms/virnba.zip. Copia tu romset en la carpeta 'roms'.", "roms/virnba.zip not found. Copy your romset to the 'roms' folder.");
+	else {
+		retro_game_info gi { romPath.c_str(), nullptr, 0, nullptr };
+		gameLoaded = core.retro_load_game(&gi);
+		if (gameLoaded && hw.context_reset) hw.context_reset();
+		if (!gameLoaded)
+			message("No se ha podido cargar el juego (¿falta data/naomi.zip la primera vez?).", "The game could not be loaded (is data/naomi.zip missing the first time?).");
+	}
+	retro_system_av_info av {};
+	if (gameLoaded) { core.retro_get_system_av_info(&av); ensureFbo(av.geometry.max_width, av.geometry.max_height); }
+	const double fps = av.timing.fps > 0 ? av.timing.fps : 59.94;
+	const int rate = av.timing.sample_rate > 0 ? (int)av.timing.sample_rate : 44100;
+
+	SDL_AudioSpec want {}, got {};
+	want.freq = rate; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 512;
+	audioDev = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
+	if (audioDev) SDL_PauseAudioDevice(audioDev, 0);
+
+	if (generating && gameLoaded) {	// builder: the core generates the code and ends the process
+		for (;;) core.retro_run();
+	}
+	running = gameLoaded && (!cfg.getb("show_launcher", true) || getenv("VNBA_NOLAUNCHER"));
+	menuOpen = false;
+
+	// test automation: VNBA_MENU_KEYS (digits as in the current program), VNBA_SHOT=<frame>:<file.ppm>
+	const char *testKeys = getenv("VNBA_MENU_KEYS");
+	size_t testPos = 0; int testWait = 40;
+	int shotFrame = -1; std::string shotFile;
+	if (const char *s = getenv("VNBA_SHOT")) { shotFrame = atoi(s); const char *c = strchr(s, ':'); if (c) shotFile = c + 1; }
+	const int menuAt = getenv("VNBA_MENU_AT") ? atoi(getenv("VNBA_MENU_AT")) : -1;
+
+	Uint32 dpadRepeat = 0; int lastDir = -1;
+	Uint64 next = SDL_GetPerformanceCounter();
+	const double freq = (double)SDL_GetPerformanceFrequency();
+	int frame = 0, gameFrames = 0;
+	while (!quitRequested) {
+		const VnbaMenuScreen screen = running ? VnbaMenuScreen::Pause : VnbaMenuScreen::Launcher;
+		const bool inMenu = !running || menuOpen;
+		SDL_Event e;
+		while (SDL_PollEvent(&e)) {
+			switch (e.type) {
+			case SDL_QUIT: quitRequested = true; break;
+			case SDL_CONTROLLERDEVICEADDED: openPad(); break;
+			case SDL_CONTROLLERDEVICEREMOVED:
+				if (pad && !SDL_GameControllerGetAttached(pad)) { SDL_GameControllerClose(pad); pad = nullptr; openPad(); }
+				break;
+			case SDL_KEYDOWN: case SDL_KEYUP: {
+				const SDL_Scancode sc = e.key.keysym.scancode;
+				const bool down = e.type == SDL_KEYDOWN;
+				if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+					setFullscreen((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0); break;
+				}
+				if (inMenu && down) {
+					VnbaKey k = VNK_NONE;
+					switch (sc) {
+					case SDL_SCANCODE_UP: k = VNK_UP; break; case SDL_SCANCODE_DOWN: k = VNK_DOWN; break;
+					case SDL_SCANCODE_LEFT: k = VNK_LEFT; break; case SDL_SCANCODE_RIGHT: k = VNK_RIGHT; break;
+					case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z: k = VNK_OK; break;
+					case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_X: k = VNK_BACK; break;
+					case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: k = VNK_PREV; break;
+					case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: k = VNK_NEXT; break;
+					case SDL_SCANCODE_TAB: if (running && !e.key.repeat) { menuOpen = false; } break;
+					default: break;
+					}
+					if (k != VNK_NONE) vnba_menu_key(screen, k);
+					break;
+				}
+				if (!inMenu && down && !e.key.repeat && (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_TAB)) {
+					menuOpen = true; vnba_menu_reset(); keyBits = 0; break;
+				}
+				const int j = keyToJoy(sc);
+				if (j >= 0) { if (down) keyBits |= 1 << j; else keyBits &= ~(1 << j); }
+				break; }
+			case SDL_CONTROLLERBUTTONDOWN: {
+				const int b = e.cbutton.button;
+				const bool chord = b == SDL_CONTROLLER_BUTTON_START && pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
+				if (!inMenu && (b == SDL_CONTROLLER_BUTTON_GUIDE || chord)) { menuOpen = true; vnba_menu_reset(); break; }
+				if (inMenu) {
+					VnbaKey k = VNK_NONE;
+					switch (b) {
+					case SDL_CONTROLLER_BUTTON_A: k = VNK_OK; break;
+					case SDL_CONTROLLER_BUTTON_B: k = VNK_BACK; break;
+					case SDL_CONTROLLER_BUTTON_X: case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: k = VNK_PREV; break;
+					case SDL_CONTROLLER_BUTTON_Y: case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: k = VNK_NEXT; break;
+					case SDL_CONTROLLER_BUTTON_GUIDE: case SDL_CONTROLLER_BUTTON_START: if (running) menuOpen = false; break;
+					default: break;
+					}
+					if (k != VNK_NONE) vnba_menu_key(screen, k);
+				}
+				break; }
+			case SDL_WINDOWEVENT:
+				if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) {
+					cfg.set("window_w", e.window.data1); cfg.set("window_h", e.window.data2);
+				}
+				break;
+			}
+		}
+		// menu: d-pad / stick with auto-repeat
+		const uint16_t pb = readPad();
+		if (inMenu) {
+			int dir = (pb >> RETRO_DEVICE_ID_JOYPAD_UP & 1) ? 0 : (pb >> RETRO_DEVICE_ID_JOYPAD_DOWN & 1) ? 1
+					: (pb >> RETRO_DEVICE_ID_JOYPAD_LEFT & 1) ? 2 : (pb >> RETRO_DEVICE_ID_JOYPAD_RIGHT & 1) ? 3 : -1;
+			const Uint32 now = SDL_GetTicks();
+			if (dir != lastDir) { lastDir = dir; dpadRepeat = now + 350; if (dir >= 0) vnba_menu_key(screen, (VnbaKey)(VNK_UP + dir)); }
+			else if (dir >= 0 && now >= dpadRepeat) { dpadRepeat = now + 90; vnba_menu_key(screen, (VnbaKey)(VNK_UP + dir)); }
+			static bool lt, rt;
+			const bool l2 = pb >> RETRO_DEVICE_ID_JOYPAD_L2 & 1, r2 = pb >> RETRO_DEVICE_ID_JOYPAD_R2 & 1;
+			if (l2 && !lt) vnba_menu_key(screen, VNK_PREV);
+			if (r2 && !rt) vnba_menu_key(screen, VNK_NEXT);
+			lt = l2; rt = r2;
+			if (testKeys && testPos < strlen(testKeys) && --testWait <= 0) { testWait = 20; vnba_menu_key(screen, (VnbaKey)(testKeys[testPos++] - '0')); }
+		}
+		padBits = inMenu ? 0 : (uint16_t)(keyBits | pb);
+
+		// run one frame of the game
+		const bool runFrame = running && !menuOpen && gameLoaded;
+		if (runFrame) {
+			applyCheats();
+			core.retro_run();
+			gameFrames++;
+			if (menuAt > 0 && gameFrames == menuAt) { menuOpen = true; vnba_menu_reset(); }
+		}
+
+		// present
+		int dw, dh;
+		SDL_GL_GetDrawableSize(window, &dw, &dh);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glDisable(GL_CULL_FACE);
+		glColorMask(1, 1, 1, 1);
+		glViewport(0, 0, dw, dh);
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		if (running) {
+			const float aspect = cfg.getb("widescreen", true) ? 16.f / 9.f : 4.f / 3.f;
+			float w = 2.f, h = 2.f;
+			if ((float)dw / dh > aspect) w = 2.f * aspect * dh / dw; else h = 2.f * dw / aspect / dh;
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, fboTex);
+			GLuint p = cfg.getb("fxaa", false) ? progFxaa : progCopy;
+			glUseProgram(p);
+			glUniform1i(glGetUniformLocation(p, "tex"), 0);
+			if (p == progFxaa) glUniform2f(glGetUniformLocation(p, "texel"), 1.f / fboW, 1.f / fboH);
+			// the core draws with the origin at the bottom left (OpenGL convention)
+			const bool flip = !hw.bottom_left_origin;
+			const float u1 = (float)frameW / fboW, v1 = (float)frameH / fboH;
+			quad(p, -w / 2, -h / 2, w / 2, h / 2, 0, flip ? v1 : 0, u1, flip ? 0 : v1);
+		}
+		if (inMenu) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			if (running) {	// darken the game behind the pause menu
+				glUseProgram(progColor);
+				glUniform4f(glGetUniformLocation(progColor, "col"), 0.01f, 0.02f, 0.05f, 0.7f);
+				quad(progColor, -1, -1, 1, 1, 0, 0, 1, 1);
+			}
+			if (vnba_menu_render(screen, dw, dh)) {
+				int cw, ch;
+				const uint32_t *px = vnba_menu_pixels(&cw, &ch);
+				glBindTexture(GL_TEXTURE_2D, menuTex);
+				glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+			}
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, menuTex);
+			glUseProgram(progCopy);
+			glUniform1i(glGetUniformLocation(progCopy, "tex"), 0);
+			quad(progCopy, -1, -1, 1, 1, 0, 1, 1, 0);	// canvas rows go top to bottom
+			// pulse of the selected item
+			int cw, ch; vnba_menu_pixels(&cw, &ch);
+			float box[4]; vnba_menu_selection(box);
+			const float pulse = 0.5f + 0.5f * std::sin(SDL_GetTicks() / 1000.f * 4);
+			glUseProgram(progColor);
+			glUniform4f(glGetUniformLocation(progColor, "col"), 1.f, 0.63f, 0.24f, 0.11f * pulse);
+			quad(progColor, box[0] / cw * 2 - 1, 1 - (box[1] + box[3]) / ch * 2, (box[0] + box[2]) / cw * 2 - 1, 1 - box[1] / ch * 2, 0, 0, 1, 1);
+			glDisable(GL_BLEND);
+		}
+		if (++frame == shotFrame && !shotFile.empty()) {	// test: screenshot of the window
+			std::vector<uint8_t> px((size_t)dw * dh * 3);
+			glPixelStorei(GL_PACK_ALIGNMENT, 1);
+			glReadPixels(0, 0, dw, dh, 0x1907 /*GL_RGB*/, GL_UNSIGNED_BYTE, px.data());
+			FILE *f = fopen(shotFile.c_str(), "wb");
+			if (f) { fprintf(f, "P6\n%d %d\n255\n", dw, dh); for (int y = dh - 1; y >= 0; y--) fwrite(&px[(size_t)y * dw * 3], 1, dw * 3, f); fclose(f); }
+		}
+		SDL_GL_SwapWindow(window);
+
+		// audio + pacing: the game runs at the board's rate, the queued audio keeps it steady
+		if (runFrame && audioDev) {
+			const int vol = cfg.geti("volume", 100);
+			if (vol != 100) for (int16_t& s : audioBuf) s = (int16_t)(s * vol / 100);
+			const Uint32 target = (Uint32)(rate * 4 * kLatency[std::clamp(cfg.geti("latency", 2), 0, 4)] / 1000);
+			if (SDL_GetQueuedAudioSize(audioDev) > target * 3) SDL_ClearQueuedAudio(audioDev);	// fell behind (window dragged...)
+			SDL_QueueAudio(audioDev, audioBuf.data(), (Uint32)(audioBuf.size() * 2));
+			while (SDL_GetQueuedAudioSize(audioDev) > target) SDL_Delay(1);
+		}
+		audioBuf.clear();
+		if (!runFrame || !audioDev) {	// no audio to pace with: use the clock
+			next += (Uint64)(freq / fps);
+			Uint64 now = SDL_GetPerformanceCounter();
+			if (now < next) SDL_Delay((Uint32)((next - now) * 1000 / freq));
+			else next = now;
+		}
+		else next = SDL_GetPerformanceCounter();
+	}
+	cfg.save();
+	if (gameLoaded) core.retro_unload_game();
+	core.retro_deinit();
+	SDL_Quit();
+	return 0;
+}
