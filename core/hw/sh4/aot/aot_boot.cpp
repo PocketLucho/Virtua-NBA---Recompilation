@@ -124,14 +124,16 @@ extern u32 aot_hook_pc, aot_hook_pc2;
 enum class WsMode { Off, Cull, Stretch };
 static WsMode wsMode()
 {
-	static const WsMode m = [] {
+	// Evaluated at every boot / reset: the menu changes it and resets the game
+	const WsMode m = [] {
 		const char *e = getenv("VNBA_WS_MODE");
 		if (e == nullptr && getenv("VNBA_NATIVE_WS") != nullptr)
 			e = getenv("VNBA_NATIVE_WS")[0] == '0' ? "off" : "stretch";
 		if (e != nullptr)
 			return strcmp(e, "stretch") == 0 ? WsMode::Stretch : strcmp(e, "cull") == 0 ? WsMode::Cull : WsMode::Off;
 #ifdef VNBA_PRODUCT
-		return config::Widescreen ? WsMode::Stretch : WsMode::Off;
+		// own key: config::Widescreen is overridden while the game runs
+		return config::loadBool("vnba", "Widescreen", config::loadBool("config", "rend.WideScreen", true)) ? WsMode::Stretch : WsMode::Off;
 #else
 		return WsMode::Off;
 #endif
@@ -205,7 +207,16 @@ static void applyGamePatches()
 	switch (wsMode())
 	{
 	case WsMode::Off:
+	{
+		// back to the original 4:3 picture (after a reset from widescreen)
+		extern float vnba_sprite_squeeze;
+		extern bool vnba_sprite_fill_edges;
+		vnba_sprite_squeeze = 1.f;
+		vnba_sprite_fill_edges = false;
+		config::Widescreen.override(false);
+		config::ScreenStretching.override(100);
 		return;
+	}
 	case WsMode::Cull:
 		aot_hook_pc = HOOK_CAMERA;
 		aot_hook_pc2 = HOOK_PLAYER_CULL;

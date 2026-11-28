@@ -105,6 +105,9 @@ void mainui_loop(bool forceStart)
 	{
 		fc_profiler::startThread("main");
 
+#ifdef VNBA_PRODUCT
+		{ void vnba_menu_test_tick(); vnba_menu_test_tick(); }
+#endif
 		if (mainui_rend_frame() && imguiDriver != nullptr)
 		{
 			try {

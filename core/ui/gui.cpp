@@ -54,6 +54,10 @@
 #include "settings.h"
 #include "oslib/i18n.h"
 #include "gui_font.h"
+#ifdef VNBA_PRODUCT
+#include "vnba/vnba_menu.h"
+extern bool vnba_launcher_done;
+#endif
 using namespace i18n;
 
 #ifdef _WIN32
@@ -515,6 +519,8 @@ static void savestate()
 	ImguiStateTexture savestatePic;
 	savestatePic.invalidate();
 }
+
+void gui_vnba_savestate() { savestate(); }
 
 void cycleSaveStateSlot(int step)
 {
@@ -1361,6 +1367,14 @@ void gui_display_ui()
 		if (checkUWPProtocolActivation())
 			return;
 #endif
+#ifdef VNBA_PRODUCT
+		// The program's own launcher is shown before the game (unless disabled in the System page)
+		const bool showLauncher = !vnba_launcher_done && !settings.content.path.empty() && vnba_menu_launcher_enabled()
+				&& getenv("VNBA_NOLAUNCHER") == nullptr && !settings.naomi.slave;
+		if (showLauncher)
+			commandLineStart = true;
+		else
+#endif
 		if (!settings.content.path.empty() || settings.naomi.slave)
 		{
 #ifndef __ANDROID__
@@ -1385,7 +1399,11 @@ void gui_display_ui()
 		gui_display_settings();
 		break;
 	case GuiState::Commands:
+#ifdef VNBA_PRODUCT
+		vnba_menu_frame(VnbaMenuScreen::Pause);
+#else
 		gui_display_commands();
+#endif
 		break;
 	case GuiState::Pause:
 		toast.draw();
@@ -1393,7 +1411,11 @@ void gui_display_ui()
 		break;
 	case GuiState::Main:
 		//gui_display_demo();
+#ifdef VNBA_PRODUCT
+		vnba_menu_frame(VnbaMenuScreen::Launcher);
+#else
 		gui_display_content();
+#endif
 		break;
 	case GuiState::Closed:
 		break;

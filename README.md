@@ -39,8 +39,10 @@ The recompiled code is generated on your PC from your own ROM (see below).
   keeps its 4:3 proportions; 2D screens are pillarboxed with stretched edge pixels.
 * FXAA antialiasing (DirectX 11 / OpenGL) on top of supersampling (internal resolution).
 * Built-in cheats: infinite game clock, infinite shot clock.
-* Spanish and English UI (plus Flycast's other languages), reduced menus (Dreamcast-only options removed),
-  Reset button.
+* Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Game, Video, Audio, Cheats and
+  System, keyboard and gamepad navigation, Spanish and English. Flycast's full settings stay reachable from
+  System > Advanced settings (button mapping, online play).
+* Per-pixel transparency sorting by default (correct floor reflections), with automatic fallback.
 * Online play through Flycast's GGPO rollback netcode (experimental; both players need the same build,
   the same romset and the same widescreen setting).
 
@@ -78,6 +80,9 @@ Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Devel
 [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
 ## Legal
+
+Menu fonts: Orbitron and Rajdhani, SIL Open Font License 1.1 (`core/ui/vnba/fonts`).
+
 
 * This project is licensed under the **GNU GPL v2** (inherited from Flycast, see `LICENSE`).
   Flycast's original README is kept as [README.flycast.md](README.flycast.md).

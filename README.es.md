@@ -50,7 +50,10 @@ Al subir una etiqueta `v*`, `.github/workflows/release.yml` compila los dos paqu
   conserva sus proporciones 4:3; las pantallas 2D se centran rellenando los lados con los píxeles del borde.
 * Antialiasing FXAA (DirectX 11 / OpenGL) además del supermuestreo (resolución interna).
 * Trucos integrados: reloj de partido infinito y reloj de posesión infinito.
-* Menús en español e inglés (y el resto de idiomas de Flycast), menús reducidos y botón Reiniciar.
+* Lanzador y menú de pausa propios (mismo diseño que Planet Harriers - Recomp): páginas Partida, Vídeo, Audio,
+  Trucos y Sistema, manejo con teclado y mando, en español e inglés. Los ajustes completos de Flycast siguen en
+  Sistema > Ajustes avanzados (asignar botones, juego online).
+* Ordenación de transparencias por píxel por defecto (reflejos del parqué correctos), con vuelta automática.
 * Juego online con el netcode de rollback GGPO de Flycast (experimental; los dos jugadores necesitan la misma
   versión, el mismo romset y la misma opción de panorámico).
 
@@ -60,6 +63,9 @@ Ver [README.md](README.md#building-from-source) y [vnba/docs/TECHNICAL.md](vnba/
 Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
 ## Aspectos legales
+
+Fuentes del menú: Orbitron y Rajdhani, licencia SIL Open Font 1.1 (`core/ui/vnba/fonts`).
+
 
 * Licencia **GNU GPL v2** (heredada de Flycast, ver `LICENSE`).
 * **No contiene material con copyright de Sega ni de la NBA**: ni ROM, ni BIOS, ni gráficos, sonidos, música o

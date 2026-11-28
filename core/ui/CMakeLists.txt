@@ -33,6 +33,10 @@ if(NOT LIBRETRO)
             boxart/scraper.cpp
             boxart/scraper.h)
 
+    if(VNBA_PRODUCT)
+        target_sources(${PROJECT_NAME} PRIVATE vnba/vnba_menu.cpp vnba/vnba_menu.h)
+    endif()
+
     if(USE_DISCORD)
         target_sources(${PROJECT_NAME} PRIVATE discord.cpp)
     endif()

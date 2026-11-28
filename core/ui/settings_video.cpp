@@ -257,8 +257,7 @@ void gui_settings_video()
     			T("Stretch the screen horizontally"), "%d%%");
     	OptionCheckbox(T("Rotate Screen 90°"), config::Rotate90, T("Rotate the screen 90° counterclockwise"));
 #else
-    	OptionCheckbox(T("Widescreen 16:9"), config::Widescreen,
-    			T("Native 16:9 mode: the game camera renders the full wide view (players, crowd and baskets included) while the scoreboard keeps its 4:3 proportions.\nTakes effect the next time the game starts."));
+    	// Widescreen 16:9: in the VIRTUA NBA menu (Video page)
     	{
     		DisabledScope _(isVulkan(config::RendererType));
     		OptionCheckbox(T("Antialiasing (FXAA)"), config::Fxaa,

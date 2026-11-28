@@ -49,8 +49,13 @@
 static SDL_Window* window = NULL;
 static u32 windowFlags;
 
+#ifdef VNBA_PRODUCT
+#define WINDOW_WIDTH  1280	// 16:9 window for the menus and the widescreen mode
+#define WINDOW_HEIGHT  720
+#else
 #define WINDOW_WIDTH  640
 #define WINDOW_HEIGHT  480
+#endif
 
 static std::unordered_map<u32, std::shared_ptr<SDLMouse>> sdl_mice;
 static std::shared_ptr<SDLKeyboardDevice> sdl_keyboard;
@@ -719,6 +724,20 @@ bool sdl_update_display_metrics(SDL_Window *window, u32 windowFlags)
 	sdl_fix_steamdeck_dpi(window);
 
 	return settings.display.pointScale != oldPointScale || settings.display.dpi != oldDpi;
+}
+
+// Used by the VIRTUA NBA menu (Video > Fullscreen)
+bool sdl_is_fullscreen()
+{
+	return window_fullscreen;
+}
+void sdl_set_fullscreen(bool fullscreen)
+{
+	if (window == nullptr || fullscreen == window_fullscreen)
+		return;
+	SDL_SetWindowFullscreen(window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+	SDL_ShowCursor(fullscreen && gameRunning ? SDL_DISABLE : SDL_ENABLE);
+	window_fullscreen = fullscreen;
 }
 
 static inline void get_window_state()
