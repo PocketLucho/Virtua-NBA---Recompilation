@@ -183,6 +183,8 @@ static ImGuiKey keycodeToImGuiKey(u8 keycode)
 		case 0x28: return ImGuiKey_Enter;
 		case 0x29: return ImGuiKey_Escape;
 		case 0x04: return ImGuiKey_A;
+		case 0x08: return ImGuiKey_E;	// VNBA menu: next page
+		case 0x14: return ImGuiKey_Q;	// VNBA menu: previous page
 		case 0x06: return ImGuiKey_C;
 		case 0x19: return ImGuiKey_V;
 		case 0x1B: return ImGuiKey_X;

@@ -539,9 +539,18 @@ int readKey()
 	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)
 			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) return K_BACK;
 	// (Tab is Flycast's menu key: it opens and closes this menu)
+	// gamepad page switching read straight from the pad (ImGui only gets A/B/Y and the d-pad):
+	// X or left trigger = previous page, Y or right trigger = next page
+	static bool prevDown, nextDown;
+	const bool pDown = (kcode[0] & DC_BTN_X) == 0 || lt[0] > 0x8000;
+	const bool nDown = (kcode[0] & DC_BTN_Y) == 0 || rt[0] > 0x8000;
+	const bool pEdge = pDown && !prevDown, nEdge = nDown && !nextDown;
+	prevDown = pDown; nextDown = nDown;
+	if (pEdge) return K_PREV;
+	if (nEdge) return K_NEXT;
 	if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) return K_PREV;
 	if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)
-			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) return K_NEXT;
+			) return K_NEXT;
 	return K_NONE;
 }
 
@@ -697,7 +706,7 @@ void footer(bool launcher)
 	bool pad = padConnected(); float x = 40 * S, a;
 	chip(x, y, pad ? "A" : T("Intro", "Enter"), T("Aceptar", "Accept"), &a); x += a;
 	chip(x, y, pad ? "B" : "Esc", T("Volver", "Back"), &a); x += a;
-	if (!launcher) { chip(x, y, pad ? "Y" : "Q / E", T("Pestaña", "Tab"), &a); x += a;
+	if (!launcher) { chip(x, y, pad ? "X / Y" : "Q / E", T("Pestaña", "Tab"), &a); x += a;
 	                 chip(x, y, "<>", T("Cambiar", "Change"), &a); x += a; }
 	text(F_BODY, (int)(22 * S), CW - 40 * S, y + 4 * S, T("Apóyame: buymeacoffee.com/pocket_lucho", "Support me: buymeacoffee.com/pocket_lucho"), kDim, 0.9f, 2, 0);
 }
