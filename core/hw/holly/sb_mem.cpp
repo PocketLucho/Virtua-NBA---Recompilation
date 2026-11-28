@@ -4,6 +4,7 @@
 
 	Routing is mostly handled here, as well as flash/SRAM emulation
 */
+#include "hw/vnba_mmio_log.h"
 #include "sb_mem.h"
 #include "sb.h"
 #include "hw/aica/aica_if.h"
@@ -45,6 +46,7 @@ template<typename T, u32 System, bool Mirror>
 T DYNACALL ReadMem_area0(u32 paddr)
 {
 	constexpr u32 sz = (u32)sizeof(T);
+	vnba_mmio('R', paddr, sz);
 	u32 addr = paddr & 0x01FFFFFF;
 	const u32 base = addr >> 21;
 
@@ -147,6 +149,7 @@ T DYNACALL ReadMem_area0(u32 paddr)
 template<typename T, u32 System, bool Mirror>
 void DYNACALL WriteMem_area0(u32 paddr, T data)
 {
+	vnba_mmio('W', paddr, (u32)sizeof(T));
 	constexpr u32 sz = (u32)sizeof(T);
 	u32 addr = paddr & 0x01FFFFFF;//to get rid of non needed bits
 

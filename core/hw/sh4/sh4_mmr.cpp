@@ -1,6 +1,7 @@
 /*
 	Sh4 internal register routing (P4 & 'area 7')
 */
+#include "hw/vnba_mmio_log.h"
 #include "types.h"
 #include "sh4_mmr.h"
 
@@ -387,6 +388,7 @@ void DYNACALL WriteMem_P4(u32 addr,T data)
 template <class T>
 T DYNACALL ReadMem_p4mmr(u32 addr)
 {
+	vnba_mmio('R', addr | 0xe0000000, sizeof(T));
 	if ((addr & 0x1fffffff) != TMU_TCNT0_addr)
 		DEBUG_LOG(SH4, "read %s", regName(addr));
 
@@ -468,6 +470,7 @@ T DYNACALL ReadMem_p4mmr(u32 addr)
 template <class T>
 void DYNACALL WriteMem_p4mmr(u32 addr, T data)
 {
+	vnba_mmio('W', addr | 0xe0000000, sizeof(T));
 	DEBUG_LOG(SH4, "write %s = %x", regName(addr), (int)data);
 
 	if (likely(addr == 0xFF000038))
