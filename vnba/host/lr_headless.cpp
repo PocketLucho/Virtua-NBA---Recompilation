@@ -180,8 +180,44 @@ int main(int argc, char** argv) {
     if (!retro_load_game(&gi)) { fprintf(stderr, "load_game failed\n"); return 1; }
     if (hw.context_reset) hw.context_reset();
     FILE* hashlog = getenv("LR_RAMHASH") ? fopen(getenv("LR_RAMHASH"), "w") : nullptr;
+    // LR_STATE_AT=N: save a state after frame N, run LR_STATE_SPAN frames, load it back and run them
+    // again; the RAM must match frame by frame (tests save/load of every emulated module)
+    SYM(retro_serialize_size); SYM(retro_serialize); SYM(retro_unserialize);
+    const int stateAt = getenv("LR_STATE_AT") ? atoi(getenv("LR_STATE_AT")) : -1;
+    const int stateSpan = getenv("LR_STATE_SPAN") ? atoi(getenv("LR_STATE_SPAN")) : 300;
+    std::vector<uint8_t> stateBuf;
+    std::map<int, uint64_t> firstPass;
+    int statePass = 0, stateBad = 0;
+    auto ramHash = [&]() {
+        const uint8_t* ram = (const uint8_t*)retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+        size_t sz = retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; ram && i < sz; i += 8) { uint64_t v; memcpy(&v, ram + i, 8); h = (h ^ v) * 1099511628211ull; }
+        return h;
+    };
     for (cur_frame = 0; cur_frame < frames; cur_frame++) {
         retro_run();
+        if (cur_frame == stateAt && statePass == 0) {
+            stateBuf.resize(retro_serialize_size());
+            if (!retro_serialize(stateBuf.data(), stateBuf.size())) fprintf(stderr, "STATE TEST: serialize failed\n");
+            statePass = 1;
+        }
+        else if (statePass == 1 && cur_frame > stateAt) {
+            firstPass[cur_frame] = ramHash();
+            if (cur_frame == stateAt + stateSpan) {
+                if (!retro_unserialize(stateBuf.data(), stateBuf.size())) fprintf(stderr, "STATE TEST: unserialize failed\n");
+                statePass = 2;
+                cur_frame = stateAt;
+                continue;
+            }
+        }
+        else if (statePass == 2 && cur_frame > stateAt) {
+            if (firstPass[cur_frame] != ramHash()) stateBad++;
+            if (cur_frame == stateAt + stateSpan) {
+                fprintf(stderr, "STATE TEST: %s (%d of %d frames differ, state %zu bytes)\n", stateBad ? "MISMATCH" : "ok", stateBad, stateSpan, stateBuf.size());
+                statePass = 3;
+            }
+        }
         if (getenv("LR_RAMDUMP_FRAME") && cur_frame == atoi(getenv("LR_RAMDUMP_FRAME"))) {
             const uint8_t* ram = (const uint8_t*)retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
             size_t sz = retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);

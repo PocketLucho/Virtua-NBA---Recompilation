@@ -25,16 +25,13 @@ target_sources(${PROJECT_NAME} PRIVATE
         modules/ccn.cpp
         modules/ccn.h
         modules/cpg.cpp
-        modules/dmac.cpp
         modules/dmac.h
         modules/fastmmu.cpp
-        modules/intc.cpp
         modules/mmu.cpp
         modules/mmu.h
         modules/modules.h
         modules/rtc.cpp
         modules/serial.cpp
-        modules/tmu.cpp
         modules/ubc.cpp
         modules/wince.h
         sh4_cache.h
@@ -44,7 +41,6 @@ target_sources(${PROJECT_NAME} PRIVATE
         sh4_core_regs.cpp
         sh4_if.h
         sh4_interpreter.h
-        sh4_interrupts.cpp
         sh4_interrupts.h
         sh4_mem.cpp
         sh4_mem.h
@@ -71,3 +67,17 @@ else()
 	target_sources(${PROJECT_NAME} PRIVATE aot/aot_table_stub.cpp)
 endif()
 target_sources(${PROJECT_NAME} PRIVATE aot/aot_module.cpp aot/aot_dll_api.h)
+
+# VIRTUA NBA - RECOMP phase 2: the project's own interrupt controller, timers and DMA controller
+# (core/vnba/board) replace Flycast's. VNBA_OWN_BOARD=OFF builds Flycast's for comparison.
+option(VNBA_OWN_BOARD "Use the project's own SH-4 INTC/TMU/DMAC and NAOMI bus" ON)
+if(VNBA_OWN_BOARD)
+	target_sources(${PROJECT_NAME} PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/board/vnba_intc.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/board/vnba_tmu.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/board/vnba_dmac.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/board/vnba_bus.cpp)
+	target_compile_definitions(${PROJECT_NAME} PRIVATE VNBA_OWN_BOARD)
+else()
+	target_sources(${PROJECT_NAME} PRIVATE modules/dmac.cpp modules/intc.cpp modules/tmu.cpp sh4_interrupts.cpp)
+endif()

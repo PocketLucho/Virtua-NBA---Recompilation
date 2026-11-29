@@ -310,8 +310,16 @@ void map_area0_init()
 		area0_mirror_handler = registerHandler(DC_PLATFORM_DREAMCAST, true);
 		break;
 	case DC_PLATFORM_NAOMI:
+#ifdef VNBA_OWN_BOARD
+		{
+			// VIRTUA NBA - RECOMP: the project's own NAOMI bus (core/vnba/board/vnba_bus.cpp)
+			void vnba_bus_register(addrspace::handler& area0, addrspace::handler& mirror);
+			vnba_bus_register(area0_handler, area0_mirror_handler);
+		}
+#else
 		area0_handler = registerHandler(DC_PLATFORM_NAOMI, false);
 		area0_mirror_handler = registerHandler(DC_PLATFORM_NAOMI, true);
+#endif
 		break;
 	case DC_PLATFORM_NAOMI2:
 		area0_handler = registerHandler(DC_PLATFORM_NAOMI2, false);
