@@ -216,6 +216,15 @@ private:
 			FC_PROFILE_SCOPE_NAMED("Renderer::Process");
 			try {
 				renderer->Process(taContext);
+				if (getenv("VNBA_RENDER_TRACE")) {
+					static u32 n;
+					u64 h = 1469598103934665603ull;
+					const u8 *v = (const u8 *)taContext->rend.verts.data();
+					for (size_t i = 0; i < taContext->rend.verts.size() * sizeof(Vertex); i++)
+						h = (h ^ v[i]) * 1099511628211ull;
+					fprintf(stderr, "RT %u rtt %d verts %zu op %zu tr %zu h %016llx\n", n++, taContext->rend.isRTT,
+							taContext->rend.verts.size(), taContext->rend.global_param_op.size(), taContext->rend.global_param_tr.size(), (unsigned long long)h);
+				}
 			} catch (...) {
 				renderEnd.Set();
 				rend_allow_rollback();
@@ -416,8 +425,21 @@ Renderer* rend_DirectX9();
 Renderer* rend_DirectX11();
 Renderer* rend_OITDirectX11();
 
+#if defined(LIBRETRO) && defined(USE_OPENGL) && !defined(GLES)
+Renderer *rend_VnbaGL();	// core/vnba/render/vnba_gl.cpp
+static bool vnbaOwnFailed;
+#endif
 static void rend_create_renderer()
 {
+#if defined(LIBRETRO) && defined(USE_OPENGL) && !defined(GLES)
+	// VIRTUA NBA - RECOMP: the project's own renderer (VNBA_RENDERER=own)
+	if (const char *r = getenv("VNBA_RENDERER"); r != nullptr && !strcmp(r, "own") && !vnbaOwnFailed
+			&& (config::RendererType == RenderType::OpenGL || config::RendererType == RenderType::OpenGL_OIT))
+	{
+		renderer = rend_VnbaGL();
+		return;
+	}
+#endif
 #ifdef NO_REND
 	renderer	 = rend_norend();
 #else
@@ -465,6 +487,17 @@ bool rend_init_renderer()
 	if (renderer == nullptr)
 		rend_create_renderer();
 	bool success = renderer != nullptr && renderer->Init();
+#if defined(LIBRETRO) && defined(USE_OPENGL) && !defined(GLES)
+	if (!success && getenv("VNBA_RENDERER") != nullptr && !strcmp(getenv("VNBA_RENDERER"), "own")) {
+		// the project's renderer needs OpenGL 4.3: fall back to Flycast's
+		WARN_LOG(RENDERER, "VNBA renderer failed to initialize, using Flycast's");
+		delete renderer;
+		renderer = nullptr;
+		vnbaOwnFailed = true;
+		rend_create_renderer();
+		success = renderer != nullptr && renderer->Init();
+	}
+#endif
 	if (!success && (config::RendererType == RenderType::OpenGL_OIT || config::RendererType == RenderType::Vulkan_OIT
 			|| config::RendererType == RenderType::DirectX11_OIT))
 	{

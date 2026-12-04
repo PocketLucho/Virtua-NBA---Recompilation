@@ -109,7 +109,10 @@ static bool env_cb(unsigned cmd, void* data) {
 
 static void video_cb(const void* data, unsigned w, unsigned h, size_t) {
     last_w = w; last_h = h; have_frame = data != nullptr;
-    if (!data || shot_every <= 0 || (cur_frame % shot_every) != 0) return;
+    static int ra = -1, rb = -1;
+    if (ra < 0 && getenv("LR_SHOT_RANGE")) sscanf(getenv("LR_SHOT_RANGE"), "%d,%d", &ra, &rb);
+    const bool inRange = cur_frame >= ra && cur_frame <= rb;
+    if (!data || (!inRange && (shot_every <= 0 || (cur_frame % shot_every) != 0))) return;
     std::vector<uint8_t> px(w * h * 4);
     if (data == RETRO_HW_FRAME_BUFFER_VALID) {
         p_glBindFramebuffer(GL_FRAMEBUFFER, fbo);

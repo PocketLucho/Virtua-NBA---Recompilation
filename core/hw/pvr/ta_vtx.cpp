@@ -1247,9 +1247,11 @@ static void getRegionSettings(int passNumber, RenderPass& pass);
 
 static void parseRenderPass(RenderPass& pass, const RenderPass& previousPass, rend_context& ctx, bool primRestart)
 {
+	extern bool vnba_renderer_per_pixel;	// the project's own renderer sorts per pixel too
 	const bool perPixel = config::RendererType == RenderType::OpenGL_OIT
 			|| config::RendererType == RenderType::DirectX11_OIT
-			|| config::RendererType == RenderType::Vulkan_OIT;
+			|| config::RendererType == RenderType::Vulkan_OIT
+			|| vnba_renderer_per_pixel;
 	const bool mergeTranslucent = config::PerStripSorting || perPixel;
 
 	if (config::RenderResolution > 480 && !config::EmulateFramebuffer && config::FixUpscaleBleedingEdge)
@@ -1401,12 +1403,14 @@ static void ta_parse_naomi2(TA_context* ctx, bool primRestart)
 	}
 }
 
+void vnba_pvr_survey(const rend_context& r);
 void ta_parse(TA_context *ctx, bool primRestart)
 {
 	if (settings.platform.isNaomi2())
 		ta_parse_naomi2(ctx, primRestart);
 	else
 		ta_parse_vdrc(ctx, primRestart);
+	vnba_pvr_survey(ctx->rend);	// VNBA_PVR_SURVEY=<file> (off by default)
 }
 
 //

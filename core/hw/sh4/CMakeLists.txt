@@ -81,3 +81,10 @@ if(VNBA_OWN_BOARD)
 else()
 	target_sources(${PROJECT_NAME} PRIVATE modules/dmac.cpp modules/intc.cpp modules/tmu.cpp sh4_interrupts.cpp)
 endif()
+
+# graphics feature survey (milestone 3), always built, off unless VNBA_PVR_SURVEY is set
+target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_pvr_survey.cpp)
+if(LIBRETRO AND USE_OPENGL)
+	# the project's own renderer (milestone 3), for the libretro build used by the own program
+	target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_gl.cpp)
+endif()

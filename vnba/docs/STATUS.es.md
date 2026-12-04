@@ -1,6 +1,6 @@
 # Estado — Virtua NBA Recomp
 
-Última actualización: 2026-11-07
+Última actualización: 2026-12-04
 
 ## Funciona
 
@@ -23,6 +23,26 @@
     hash de la RAM en tiempo de guest; idéntica a Flycast en 360.000 timeslices.
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
+
+## Novedades (2026-12-04) — fase 2, hito 3: renderizador propio
+
+- **Renderizador PowerVR2 propio** (`core/vnba/render/vnba_gl.cpp`, OpenGL 4.3 + clip control),
+  limitado a lo que el juego usa según la encuesta gráfica (`vnba/docs/pvr_survey.md`,
+  `VNBA_PVR_SURVEY=<fichero>`): lista opaca, traslúcida con orden por píxel (A-buffer),
+  volúmenes modificadores como sombras (también sobre los fragmentos traslúcidos), niebla por
+  tabla, render a textura, recorte por tesela y scissor base, paletas con filtrado bilineal.
+- Rasteriza como el hardware: sin recorte cercano/lejano, profundidad z = 1/w en búfer float,
+  corrección de perspectiva por píxel y sombreado plano desde el último vértice.
+- **Programa propio**: Opciones → Vídeo → «Gráficos» elige *Propio* (por defecto) o *Flycast*.
+  Si la GPU no tiene OpenGL 4.3, el núcleo vuelve solo al de Flycast.
+- Sigue compartido con Flycast (siguientes partes del hito): el parser del TA, la
+  decodificación/caché de texturas y la transformación TA → pantalla.
+- **Validación** frente al renderizador per-pixel de Flycast (misma instantánea y guion,
+  640×480): RAM idéntica en cada fotograma y listas de dibujo idénticas render a render
+  (`VNBA_RENDER_TRACE=1`); 48 capturas en 12.100 fotogramas: todas ≥ 42 dB, la mayoría
+  ≥ 87 dB o idénticas, ≤ 0,02 % de píxeles con diferencia > 48.
+- Herramientas de depuración: `VNBA_POLY_DUMP=<n.º de render>` (vuelca las listas),
+  `VNBA_SKIP_FIRST=<índice>` (omite un polígono), `LR_SHOT_RANGE=a,b` en `lr_headless`.
 
 ## Novedades (2026-11-07, noche)
 

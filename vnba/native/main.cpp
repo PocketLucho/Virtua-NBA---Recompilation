@@ -499,7 +499,7 @@ public:
 		}
 		return l.rfind("es", 0) != 0;
 	}
-	bool hasRow(VnbaRow row) override { return row != VR_API && row != VR_ADVANCED && row != VR_FPS; }
+	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS; }
 	int cheatCount() override { return (int)std::size(kCheats); }
 	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
 	std::string value(VnbaRow row) override
@@ -517,6 +517,7 @@ public:
 			float k = kScales[std::clamp(cfg.geti("res", 2), 0, 7)];
 			snprintf(v, sizeof(v), "%gx  ·  %dx%d", k, (int)((cfg.getb("widescreen", true) ? 854 : 640) * k), (int)(480 * k));
 			break; }
+		case VR_API: snprintf(v, sizeof(v), "%s", cfg.gets("renderer", "own") == "own" ? T("Propio", "Own").c_str() : "Flycast"); break;
 		case VR_LATENCY: snprintf(v, sizeof(v), "%d ms", kLatency[std::clamp(cfg.geti("latency", 2), 0, 4)]); break;
 		case VR_REGION: {
 			static const char *es[4] = { "Japón", "EE. UU.", "Exportación", "Corea" }, *e[4] = { "Japan", "USA", "Export", "Korea" };
@@ -564,6 +565,10 @@ public:
 		case VR_FXAA: cfg.set("fxaa", onOff(cfg.getb("fxaa", false))); break;
 		case VR_SORT:
 			cfg.set("per_pixel", onOff(cfg.getb("per_pixel", true)));
+			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
+			break;
+		case VR_API:
+			cfg.set("renderer", std::string(cfg.gets("renderer", "own") == "own" ? "flycast" : "own"));
 			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
 			break;
 		case VR_VSYNC: cfg.set("vsync", onOff(cfg.getb("vsync", true))); SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0); break;
@@ -663,6 +668,15 @@ int main(int argc, char **argv)
 	setenv("VNBA_DATA_DIR", dataDir.c_str(), 1);
 #endif
 	applyWidescreenEnv();
+	// renderer: the project's own (phase 2, milestone 3) or Flycast's; the core falls back to
+	// Flycast's by itself when the GPU lacks OpenGL 4.3
+	if (cfg.gets("renderer", "own") == "own") {
+#ifdef _WIN32
+		_putenv_s("VNBA_RENDERER", "own");
+#else
+		setenv("VNBA_RENDERER", "own", 1);
+#endif
+	}
 
 	// window + OpenGL 4.3 core (per-pixel sorting), 3.3 core otherwise
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
