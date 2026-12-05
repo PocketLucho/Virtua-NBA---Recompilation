@@ -427,6 +427,7 @@ Renderer* rend_OITDirectX11();
 
 #if defined(LIBRETRO) && defined(USE_OPENGL) && !defined(GLES)
 Renderer *rend_VnbaGL();	// core/vnba/render/vnba_gl.cpp
+#include "vnba/render/vnba_ta.h"
 static bool vnbaOwnFailed;
 #endif
 static void rend_create_renderer()
@@ -587,6 +588,22 @@ void rend_start_render()
 	if (ctx == nullptr)
 		return;
 
+#if defined(LIBRETRO) && defined(USE_OPENGL) && !defined(GLES)
+	extern bool vnba_renderer_per_pixel;	// set while the project's own renderer is active
+	if (vnba_renderer_per_pixel)
+	{
+		vnba::taFillBackground(ctx);
+		if (getenv("VNBA_TA_VERIFY") != nullptr)
+		{
+			rend_context mine = ctx->rend;
+			FillBGP(ctx);
+			const std::string d = vnba::taCompare(ctx->rend, mine);
+			if (!d.empty())
+				fprintf(stderr, "VNBA TA verify: background differs: %s\n", d.c_str());
+		}
+	}
+	else
+#endif
 	FillBGP(ctx);
 
 	ctx->rend.isRTT = (FB_W_SOF1 & 0x1000000) != 0;

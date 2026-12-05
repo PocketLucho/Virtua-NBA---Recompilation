@@ -1,4 +1,4 @@
-// VIRTUA NBA - RECOMP: own PowerVR2 renderer, OpenGL 4.3 (phase 2, milestone 3, first part).
+// VIRTUA NBA - RECOMP: own PowerVR2 renderer, OpenGL 4.3 (phase 2, milestone 3).
 //
 // Draws the display lists the tile accelerator decoded, implementing what the graphics survey
 // (vnba_pvr_survey.cpp, vnba/docs/pvr_survey.md) says the game uses:
@@ -18,9 +18,12 @@
 // Not used by the game, not implemented: punch-through list (drawn as opaque), two-volume
 // polygons, bump maps, flipped UVs.
 //
-// Still shared with Flycast for now (next parts of the milestone): the tile accelerator parser
-// (ta_parse), texture decoding and VRAM write tracking (TexCache), and the TA to screen
-// transform (transform_matrix).
+// Its input is the project's own too: the tile accelerator parser (vnba_ta.cpp), texture
+// decoding and cache (vnba_tex.cpp) and the TA-to-screen transform (vnba_view.cpp). From
+// Flycast it still takes the interface around it (the Renderer class, the TA context with the
+// game's display lists, the register and VRAM accessors). VNBA_TA_VERIFY=1 and
+// VNBA_TEX_VERIFY=1 run Flycast's parser, transform and texture cache alongside and report any
+// difference.
 //
 // Selected with VNBA_RENDERER=own (libretro build: the project's own program).
 #include "types.h"
@@ -34,6 +37,9 @@
 #include "wsi/gl_context.h"
 #include <glsym/glsym.h>	// glClipControl (resolved by libretro-common with the other entry points)
 #include "cfg/option.h"
+#include "vnba_ta.h"
+#include "vnba_tex.h"
+#include "vnba_view.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -381,56 +387,63 @@ GLuint compileProgram(const std::string& vs, const std::string& fs)
 }
 
 // ------------------------------------------------------------------ textures
-class VTexture final : public BaseTextureCacheData
+// upload a decoded texture (vnba_tex.cpp) into tex.gpuId
+void uploadTexture(vnba::Texture& tex, const vnba::Decoded& d)
+{
+	GLenum fmt, type, internal;
+	u32 bpp;
+	switch (d.type) {
+	case TextureType::_565: fmt = GL_RGB; type = GL_UNSIGNED_SHORT_5_6_5; internal = GL_RGB565; bpp = 2; break;
+	case TextureType::_5551: fmt = GL_RGBA; type = GL_UNSIGNED_SHORT_5_5_5_1; internal = GL_RGB5_A1; bpp = 2; break;
+	case TextureType::_4444: fmt = GL_RGBA; type = GL_UNSIGNED_SHORT_4_4_4_4; internal = GL_RGBA4; bpp = 2; break;
+	case TextureType::_8: fmt = GL_RED; type = GL_UNSIGNED_BYTE; internal = GL_R8; bpp = 1; break;
+	default: fmt = GL_RGBA; type = GL_UNSIGNED_BYTE; internal = GL_RGBA8; bpp = 4; break;
+	}
+	int levels = 1;
+	if (d.mipmaps)
+		for (levels = 0; (d.width >> levels) != 0; levels++);
+	if (tex.gpuId) glDeleteTextures(1, &tex.gpuId);	// size or format may change: recreate (immutable storage)
+	glGenTextures(1, &tex.gpuId);
+	glBindTexture(GL_TEXTURE_2D, tex.gpuId);
+	glTexStorage2D(GL_TEXTURE_2D, levels, internal, d.width, d.height);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	const u8 *data = d.data.data();
+	if (d.mipmaps) {
+		for (int i = 0; i < levels; i++) {	// smallest level first in the buffer
+			glTexSubImage2D(GL_TEXTURE_2D, levels - i - 1, 0, 0, 1 << i, 1 << i, fmt, type, data);
+			data += (1 << (2 * i)) * bpp;
+		}
+	}
+	else
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, d.width, d.height, fmt, type, data);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+}
+
+// Debugging (VNBA_TEX_VERIFY): Flycast's texture cache, run alongside; its uploads only
+// record what they would have uploaded.
+class FlycastTexture final : public BaseTextureCacheData
 {
 public:
-	VTexture(TSP tsp, TCW tcw, int area) : BaseTextureCacheData(tsp, tcw, area) {}
-	VTexture(VTexture&& other) : BaseTextureCacheData(std::move(other)) { std::swap(id, other.id); }
-	GLuint id = 0;
-	std::string GetId() override { return std::to_string(id); }
-	bool Delete() override
-	{
-		if (!BaseTextureCacheData::Delete())
-			return false;
-		if (id) glDeleteTextures(1, &id);
-		id = 0;
-		return true;
-	}
+	FlycastTexture(TSP tsp, TCW tcw, int area) : BaseTextureCacheData(tsp, tcw, area) {}
+	u64 hash = 0;
+	int w = 0, h = 0;
+	bool mip = false;
+	TextureType type = TextureType::_8888;
+	std::string GetId() override { return "verify"; }
 	void UploadToGPU(int width, int height, const u8 *data, bool mipmapped, bool mipmapsIncluded) override
 	{
-		GLenum fmt, type, internal;
-		u32 bpp;
-		switch (tex_type) {
-		case TextureType::_565: fmt = GL_RGB; type = GL_UNSIGNED_SHORT_5_6_5; internal = GL_RGB565; bpp = 2; break;
-		case TextureType::_5551: fmt = GL_RGBA; type = GL_UNSIGNED_SHORT_5_5_5_1; internal = GL_RGB5_A1; bpp = 2; break;
-		case TextureType::_4444: fmt = GL_RGBA; type = GL_UNSIGNED_SHORT_4_4_4_4; internal = GL_RGBA4; bpp = 2; break;
-		case TextureType::_8: fmt = GL_RED; type = GL_UNSIGNED_BYTE; internal = GL_R8; bpp = 1; break;
-		default: fmt = GL_RGBA; type = GL_UNSIGNED_BYTE; internal = GL_RGBA8; bpp = 4; break;
-		}
-		int levels = 1;
-		if (mipmapped)
-			for (levels = 0; (width >> levels) != 0; levels++);
-		if (id) glDeleteTextures(1, &id);	// size or format may change: recreate (immutable storage)
-		glGenTextures(1, &id);
-		glBindTexture(GL_TEXTURE_2D, id);
-		glTexStorage2D(GL_TEXTURE_2D, levels, internal, width, height);
-		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+		const u32 bpp = tex_type == TextureType::_8888 ? 4 : tex_type == TextureType::_8 ? 1 : 2;
+		size_t pixels = (size_t)width * height;
 		if (mipmapsIncluded) {
-			for (int i = 0; i < levels; i++) {	// smallest level first in the buffer
-				glTexSubImage2D(GL_TEXTURE_2D, levels - i - 1, 0, 0, 1 << i, 1 << i, fmt, type, data);
-				data += (1 << (2 * i)) * bpp;
-			}
+			pixels = 0;
+			for (int s = 1; s <= width; s <<= 1)
+				pixels += (size_t)s * s;
 		}
-		else {
-			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, fmt, type, data);
-			if (mipmapped)
-				glGenerateMipmap(GL_TEXTURE_2D);
-		}
-		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		hash = vnba::hashPixels(data, pixels * bpp);
+		w = width; h = height; mip = mipmapsIncluded; type = tex_type;
 	}
 };
-
-class VTextureCache final : public BaseTextureCache<VTexture>
+class FlycastTextureCache final : public BaseTextureCache<FlycastTexture>
 {
 public:
 	void Cleanup() { CollectCleanup(); }
@@ -504,10 +517,17 @@ class VnbaGLRenderer final : public Renderer
 	int abufW = 0, abufH = 0;
 	u32 maxNodes = 0;
 	Target main, rtt;
+	const bool verifyTa = getenv("VNBA_TA_VERIFY") != nullptr;
 	const u32 debugSkipFirst = getenv("VNBA_SKIP_FIRST") ? (u32)atoi(getenv("VNBA_SKIP_FIRST")) : ~0u;
 	float maxAnisotropy = 1.f;
-	VTextureCache cache;
-	TransformMatrix matrices;
+	vnba::TextureCache cache;
+	FlycastTextureCache flycastCache;	// VNBA_TEX_VERIFY
+	const bool verifyTex = getenv("VNBA_TEX_VERIFY") != nullptr;
+	u32 texChecks = 0, texMismatches = 0;
+	u32 palette[1024] {};
+	vnba::View view;
+	TransformMatrix flycastMatrices;	// VNBA_TA_VERIFY
+	u32 viewMismatches = 0;
 	rend_context *ctx = nullptr;
 	float fogTable[256] {};
 	bool frameRendered = false;
@@ -525,7 +545,7 @@ class VnbaGLRenderer final : public Renderer
 	void setCommonUniforms(GLuint prog, const Uniforms& u)
 	{
 		glUseProgram(prog);
-		glUniformMatrix4fv(u.ndcMat, 1, GL_FALSE, &matrices.GetNormalMatrix()[0][0]);
+		glUniformMatrix4fv(u.ndcMat, 1, GL_FALSE, &view.ndc()[0][0]);
 		glUniform1f(u.invMaxZ, 1.f / maxZ());
 		glUniform1i(u.tex, 0);
 		glUniform1i(u.palTex, 1);
@@ -542,14 +562,14 @@ class VnbaGLRenderer final : public Renderer
 	void setPolyState(const PolyParam& pp, const Uniforms& u)
 	{
 		const bool texOn = pp.pcw.Texture && pp.texture != nullptr;
-		VTexture *t = texOn ? static_cast<VTexture *>(pp.texture) : nullptr;
+		vnba::Texture *t = texOn ? reinterpret_cast<vnba::Texture *>(pp.texture) : nullptr;
 		int mode = 0;
 		if (t) {
-			mode = (pp.tcw.PixelFmt == PixelPal4 || pp.tcw.PixelFmt == PixelPal8) && t->tex_type == TextureType::_8 ? 2 : 1;
+			mode = t->type == TextureType::_8 ? 2 : 1;	// palette indices: looked up in the shader
 			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, t->id);
+			glBindTexture(GL_TEXTURE_2D, t->gpuId);
 			const bool linear = pp.tsp.FilterMode != 0 && mode == 1;
-			const bool mip = pp.tcw.MipMapped && pp.tcw.ScanOrder == 0 && mode == 1;
+			const bool mip = t->mipmapped && mode == 1;
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? (mip ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR) : GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, pp.tsp.ClampU ? GL_CLAMP_TO_EDGE : (pp.tsp.FlipU ? GL_MIRRORED_REPEAT : GL_REPEAT));
@@ -567,11 +587,19 @@ class VnbaGLRenderer final : public Renderer
 		glUniform1i(u.texMode, mode);
 		// tile clipping: "outside" keeps the rectangle (scissor), "inside" removes it (shader)
 		Rect r;
-		const TileClipping clip = matrices.getTileClip(pp.tileclip, r);
-		glUniform1i(u.clipInside, clip == TileClipping::Inside);
-		if (clip == TileClipping::Inside)
+		const vnba::Clip clip = view.tileClip(pp.tileclip, r);
+		if (verifyTa) {
+			Rect fr;
+			const TileClipping fc = flycastMatrices.getTileClip(pp.tileclip, fr);
+			const bool same = (int)fc == (clip == vnba::Clip::Inside ? 0 : clip == vnba::Clip::Off ? 1 : 2)
+					&& (clip == vnba::Clip::Off || (fr.origin == r.origin && fr.size == r.size));
+			if (!same && ++viewMismatches <= 20)
+				fprintf(stderr, "VNBA view verify: tile clip %08x differs\n", pp.tileclip);
+		}
+		glUniform1i(u.clipInside, clip == vnba::Clip::Inside);
+		if (clip == vnba::Clip::Inside)
 			glUniform4f(u.clipRect, (float)r.origin.x, (float)r.origin.y, (float)r.bottomRight().x, (float)r.bottomRight().y);
-		if (clip == TileClipping::Outside) {
+		if (clip == vnba::Clip::Outside) {
 			glEnable(GL_SCISSOR_TEST);
 			glScissor(r.origin.x, r.origin.y, r.size.x, r.size.y);
 		}
@@ -630,7 +658,7 @@ class VnbaGLRenderer final : public Renderer
 			return;
 		baseClipping();
 		glUseProgram(progModvol);
-		glUniformMatrix4fv(glGetUniformLocation(progModvol, "ndcMat"), 1, GL_FALSE, &matrices.GetNormalMatrix()[0][0]);
+		glUniformMatrix4fv(glGetUniformLocation(progModvol, "ndcMat"), 1, GL_FALSE, &view.ndc()[0][0]);
 		glUniform1f(glGetUniformLocation(progModvol, "invMaxZ"), 1.f / maxZ());
 		glBindVertexArray(mvVao);
 		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -738,7 +766,8 @@ class VnbaGLRenderer final : public Renderer
 		}
 		if (updatePalette) {
 			glBindTexture(GL_TEXTURE_2D, palTex);
-			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, 1, GL_RGBA, GL_UNSIGNED_BYTE, palette32_ram);
+			vnba::decodePalette(palette);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, 1, GL_RGBA, GL_UNSIGNED_BYTE, palette);
 			updatePalette = false;
 		}
 	}
@@ -758,7 +787,7 @@ class VnbaGLRenderer final : public Renderer
 		glClearStencil(0);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 		// base clipping: render to texture, and the frame's clip area (4:3 window in widescreen...)
-		baseScissor = matrices.getBaseScissor();
+		baseScissor = view.baseScissor();
 		baseScissorOn = ctx->isRTT || baseScissor.origin.x != 0 || baseScissor.origin.y != 0
 				|| baseScissor.size.x < w || baseScissor.size.y < h;
 		baseClipping();
@@ -845,7 +874,7 @@ class VnbaGLRenderer final : public Renderer
 			return;
 		baseClipping();
 		glUseProgram(progTrModvol);
-		glUniformMatrix4fv(glGetUniformLocation(progTrModvol, "ndcMat"), 1, GL_FALSE, &matrices.GetNormalMatrix()[0][0]);
+		glUniformMatrix4fv(glGetUniformLocation(progTrModvol, "ndcMat"), 1, GL_FALSE, &view.ndc()[0][0]);
 		glUniform1f(glGetUniformLocation(progTrModvol, "invMaxZ"), 1.f / maxZ());
 		glUniform1ui(glGetUniformLocation(progTrModvol, "maxNodes"), maxNodes);
 		const GLint uMode = glGetUniformLocation(progTrModvol, "mode");
@@ -969,6 +998,11 @@ public:
 		glGenVertexArrays(1, &quadVao);
 		glBindVertexArray(0);
 
+		cache.upload = uploadTexture;
+		cache.release = [](vnba::Texture& t) {
+			if (t.gpuId) glDeleteTextures(1, &t.gpuId);
+			t.gpuId = 0;
+		};
 		glGenTextures(1, &palTex);
 		glBindTexture(GL_TEXTURE_2D, palTex);
 		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 1024, 1);
@@ -984,7 +1018,8 @@ public:
 	void Term() override
 	{
 		vnba_renderer_per_pixel = false;
-		cache.Clear();
+		cache.clear();
+		flycastCache.Clear();
 		main.release();
 		rtt.release();
 		GLuint progs[] = { progOpaque, progTrans, progResolve, progColor, progModvol, progCopy, progTrModvol };
@@ -1000,21 +1035,39 @@ public:
 	void Process(TA_context *taCtx) override
 	{
 		if (resetTextureCache) {
-			cache.Clear();
+			cache.clear();
+			flycastCache.Clear();
 			resetTextureCache = false;
 		}
 		static const bool noCache = getenv("VNBA_TEX_NOCACHE") != nullptr;	// debugging
 		if (noCache)
-			cache.Clear();
-		cache.Cleanup();
+			cache.clear();
+		cache.newFrame();
 		ctx = &taCtx->rend;
-		ta_parse(taCtx, true);
+		const vnba::TextureGetter getTex = [this](TSP tsp, TCW tcw, int area) { return GetTexture(tsp, tcw, area); };
+		if (verifyTa) {
+			// debugging: decode with Flycast's parser too and compare
+			rend_context before = taCtx->rend;
+			ta_parse(taCtx, true);
+			rend_context reference = taCtx->rend;
+			taCtx->rend = before;
+			vnba::taParse(taCtx, getTex);
+			static u32 renders, mismatches;
+			const std::string d = vnba::taCompare(reference, taCtx->rend);
+			renders++;
+			if (!d.empty() && ++mismatches <= 20)
+				fprintf(stderr, "VNBA TA verify: render %u differs: %s\n", renders - 1, d.c_str());
+			if (renders % 500 == 0)
+				fprintf(stderr, "VNBA TA verify: %u renders, %u differ\n", renders, mismatches);
+		}
+		else
+			vnba::taParse(taCtx, getTex);
 		if (const char *d = getenv("VNBA_POLY_DUMP")) {	// debugging: dump the lists of render #n
 			static int n = -1;
 			if (++n == atoi(d)) {
 				auto dump = [&](const char *name, const std::vector<PolyParam>& l) {
 					for (const PolyParam& pp : l) {
-						VTexture *t = pp.texture ? static_cast<VTexture *>(pp.texture) : nullptr;
+						vnba::Texture *t = pp.texture ? reinterpret_cast<vnba::Texture *>(pp.texture) : nullptr;
 						float zmin = 1e30f, zmax = -1e30f, xmin = 1e30f, xmax = -1e30f, ymin = 1e30f, ymax = -1e30f;
 						for (u32 k = 0; k < pp.count; k++) {
 							u32 vi = ctx->idx[pp.first + k];
@@ -1036,7 +1089,7 @@ public:
 								name, pp.count, pp.pcw.Texture, pp.tcw.TexAddr << 3, pp.tcw.PixelFmt, pp.tcw.VQ_Comp, pp.tcw.MipMapped,
 								pp.tcw.ScanOrder, pp.tcw.StrideSel, pp.tsp.TexU, pp.tsp.TexV, pp.tsp.ClampU, pp.tsp.ClampV, pp.tsp.FlipU, pp.tsp.FlipV,
 								pp.tsp.FilterMode, pp.tsp.ShadInstr, pp.tsp.FogCtrl, pp.tsp.UseAlpha, pp.tsp.IgnoreTexA, pp.tsp.SrcInstr, pp.tsp.DstInstr,
-								pp.isp.DepthMode, pp.isp.CullMode, pp.isp.ZWriteDis, t ? (int)t->tex_type : -1, t ? t->id : 0);
+								pp.isp.DepthMode, pp.isp.CullMode, pp.isp.ZWriteDis, t ? (int)t->type : -1, t ? t->gpuId : 0);
 					}
 				};
 				dump("OP", ctx->global_param_op);
@@ -1047,10 +1100,37 @@ public:
 
 	BaseTextureCacheData *GetTexture(TSP tsp, TCW tcw, int area) override
 	{
-		VTexture *t = cache.getTextureCacheData(tsp, tcw, area);
-		if (t->NeedsUpdate() && !t->Update())
-			return nullptr;
-		return t;
+		vnba::Texture *t = cache.get(tsp, tcw, area);
+		if (verifyTex)
+			verifyTexture(t, tsp, tcw, area);
+		// the polygon parameters keep an opaque pointer: only this renderer reads it
+		return reinterpret_cast<BaseTextureCacheData *>(t);
+	}
+
+	// debugging: compare with what Flycast's texture cache decodes for the same request
+	void verifyTexture(vnba::Texture *t, TSP tsp, TCW tcw, int area)
+	{
+		FlycastTexture *f = flycastCache.getTextureCacheData(tsp, tcw, area);
+		const bool fOk = !f->NeedsUpdate() || f->Update();
+		if (t != nullptr && t->rtt)
+			return;
+		texChecks++;
+		const char *what = nullptr;
+		if ((t != nullptr) != fOk)
+			what = "validity";
+		else if (t != nullptr && (t->type != f->type || (int)t->width != f->w || (int)t->height != f->h || t->mipmapped != f->mip))
+			what = "format";
+		else if (t != nullptr && t->decodedHash != f->hash) {
+			// planar textures narrower than their size leave the rest undefined in Flycast
+			const bool planar = tcw.ScanOrder && tcw.PixelFmt <= 4 && !(tcw.VQ_Comp && tcw.MipMapped);
+			if (!(planar && tcw.StrideSel))
+				what = "pixels";
+		}
+		if (what != nullptr && ++texMismatches <= 20)
+			fprintf(stderr, "VNBA tex verify: %s differ: tcw %08x tsp %08x area %d type %d/%d %ux%u/%dx%d mip %d/%d\n", what, tcw.full, tsp.full, area,
+					t ? (int)t->type : -1, (int)f->type, t ? t->width : 0, t ? t->height : 0, f->w, f->h, t ? t->mipmapped : 0, f->mip);
+		if (texChecks % 20000 == 0)
+			fprintf(stderr, "VNBA tex verify: %u checks, %u differ\n", texChecks, texMismatches);
 	}
 
 	bool Render() override
@@ -1060,7 +1140,14 @@ public:
 		updateTables();
 		const bool isRtt = ctx->isRTT;
 		const int w = ctx->framebufferWidth, h = ctx->framebufferHeight;
-		matrices.CalcMatrices(ctx, w, h);
+		view.calc(ctx, w, h);
+		if (verifyTa) {
+			flycastMatrices.CalcMatrices(ctx, w, h);
+			const Rect a = view.baseScissor(), b = flycastMatrices.getBaseScissor();
+			if ((view.ndc() != flycastMatrices.GetNormalMatrix() || view.viewport() != flycastMatrices.GetViewportMatrix()
+					|| a.origin != b.origin || a.size != b.size) && ++viewMismatches <= 20)
+				fprintf(stderr, "VNBA view verify: matrices or base clip differ (rtt %d)\n", ctx->isRTT);
+		}
 		Target& t = isRtt ? rtt : main;
 		t.ensure(w, h);
 
@@ -1078,32 +1165,41 @@ public:
 			tmp.ensure(w, h);
 			resolve(t.color, tmp.fbo, w, h, false);
 			int pw, ph;
-			getPvrFramebufferSize(*ctx, pw, ph);
+			vnba::pvrFramebufferSize(*ctx, pw, ph);
 			const u32 addr = ctx->fb_W_SOF1 & VRAM_MASK;
-			VTexture *tex = cache.getRTTexture(addr, ctx->fb_W_CTRL.fb_packmode, pw, ph);
-			if (tex->id) glDeleteTextures(1, &tex->id);
-			tex->id = tmp.detachColor();
-			tex->dirty = 0;
-			tex->unprotectVRam();
+			vnba::Texture *tex = cache.getRTT(addr, ctx->fb_W_CTRL.fb_packmode, pw, ph);
+			if (tex->gpuId) glDeleteTextures(1, &tex->gpuId);
+			tex->gpuId = tmp.detachColor();
+			tex->width = w;
+			tex->height = h;
 		}
 		else {
 			// the program's frame buffer, OpenGL orientation (bottom row first)
 			resolve(t.color, glsm_get_current_framebuffer(), w, h, true);
 			frameRendered = true;
 		}
-		cache.Cleanup();
+		cache.cleanup();
+		if (verifyTex)
+			flycastCache.Cleanup();
 		return !isRtt;
 	}
 
 	void RenderFramebuffer(const FramebufferInfo& info) override
 	{
 		// the game drew the picture directly into the frame buffer (boot screens): show it
-		PixelBuffer<u32> pb;
+		std::vector<u32> pixels;
 		int w, h;
-		ReadFramebuffer(info, pb, w, h);
+		vnba::readFramebuffer(info, pixels, w, h);
+		if (verifyTex) {
+			PixelBuffer<u32> pb;
+			int fw, fh;
+			ReadFramebuffer(info, pb, fw, fh);
+			if (fw != w || fh != h || memcmp(pb.data(), pixels.data(), pixels.size() * 4) != 0)
+				fprintf(stderr, "VNBA tex verify: frame buffer read differs\n");
+		}
 		if (!fbTex) glGenTextures(1, &fbTex);
 		glBindTexture(GL_TEXTURE_2D, fbTex);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pb.data());
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glBindFramebuffer(GL_FRAMEBUFFER, glsm_get_current_framebuffer());

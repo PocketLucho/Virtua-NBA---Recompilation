@@ -24,6 +24,21 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-05) — fase 2, hito 3 completo: entrada del renderizador propia
+
+- **Parser del TA propio** (`core/vnba/render/vnba_ta.cpp`): convierte las listas de dibujo del juego
+  (parámetros de 32/64 bytes) en vértices, polígonos, volúmenes modificadores, pasadas e índice de tiras; como
+  máquina de estados sobre bloques de 32 bytes. Incluye los retoques de panorámico del proyecto para los sprites
+  y el plano de fondo.
+- **Texturas propias** (`vnba_tex.cpp`): twiddled, VQ, planas con stride, 1555/565/4444, paletas de 4 y 8 bits
+  (índices para el shader o convertidas), cadenas de mipmaps; paleta y lectura directa del framebuffer.
+  Los cambios se detectan por hash del contenido de VRAM (y paleta/stride) la primera vez que se usa la textura
+  en cada fotograma, sin proteger páginas de memoria.
+- **Transformación TA → pantalla propia** (`vnba_view.cpp`): matriz, panorámico, scissor base y recorte por tesela.
+- **Validación**: con `VNBA_TA_VERIFY=1` / `VNBA_TEX_VERIFY=1` el núcleo ejecuta además las piezas de Flycast y
+  compara: 11.000 renders con listas idénticas, 34,8 millones de consultas de textura con píxeles idénticos,
+  matrices y recortes idénticos (también en panorámico 2×); imágenes iguales a las de antes.
+
 ## Novedades (2026-12-04) — fase 2, hito 3: renderizador propio
 
 - **Renderizador PowerVR2 propio** (`core/vnba/render/vnba_gl.cpp`, OpenGL 4.3 + clip control),

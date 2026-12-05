@@ -86,5 +86,8 @@ endif()
 target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_pvr_survey.cpp)
 if(LIBRETRO AND USE_OPENGL)
 	# the project's own renderer (milestone 3), for the libretro build used by the own program
-	target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_gl.cpp)
+	target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_gl.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_ta.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_tex.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_view.cpp)
 endif()

@@ -35,6 +35,12 @@ polygon key and the totals are written to the file on exit (`core/vnba/render/vn
 * Pictures: see `STATUS.es.md` for the latest PSNR table (identical or ≥ 87 dB with no pixel
   off by more than 48 at the sampled frames).
 
+The renderer's input is the project's own as well (milestone 3, second part): TA parser
+(`vnba_ta.cpp`), texture decoding and cache (`vnba_tex.cpp`) and TA-to-screen transform
+(`vnba_view.cpp`). With `VNBA_TA_VERIFY=1` / `VNBA_TEX_VERIFY=1` Flycast's versions run alongside:
+over the 12,100-frame session, 11,000 renders decoded identically and 34.8 million texture
+lookups gave identical pixels; matrices and clips also match in widescreen at 2x.
+
 What made the difference while matching Flycast:
 
 * Screen-space rasterisation: emitting `w = 1/z` as clip w makes OpenGL clip or flip geometry
