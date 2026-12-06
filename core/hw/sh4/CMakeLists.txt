@@ -17,42 +17,28 @@ target_sources(${PROJECT_NAME} PRIVATE
         dyna/ssa.h
         dyna/ssa_regalloc.h
         fsca-table.h
-        interpr/sh4_fpu.cpp
-        interpr/sh4_interpreter.cpp
-        interpr/sh4_opcodes.cpp
         interpr/sh4_opcodes.h
-        modules/bsc.cpp
-        modules/ccn.cpp
         modules/ccn.h
-        modules/cpg.cpp
         modules/dmac.h
         modules/fastmmu.cpp
         modules/mmu.cpp
         modules/mmu.h
         modules/modules.h
-        modules/rtc.cpp
-        modules/serial.cpp
-        modules/ubc.cpp
         modules/wince.h
         sh4_cache.h
-        sh4_cycles.cpp
         sh4_cycles.h
         sh4_core.h
-        sh4_core_regs.cpp
         sh4_if.h
         sh4_interpreter.h
         sh4_interrupts.h
-        sh4_mem.cpp
         sh4_mem.h
-        sh4_mmr.cpp
         sh4_mmr.h
         sh4_opcode_list.cpp
         sh4_opcode_list.h
         sh4_rom.cpp
         sh4_rom.h
-        sh4_sched.cpp
         sh4_sched.h
-        storeq.cpp)
+        )
 
 set(VNBA_AOT_DIR "" CACHE PATH "Directory with generated AOT translation units")
 if(VNBA_AOT_DIR)
@@ -90,4 +76,25 @@ if(LIBRETRO AND USE_OPENGL)
 		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_ta.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_tex.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/render/vnba_view.cpp)
+endif()
+
+# VIRTUA NBA - RECOMP phase 2, milestone 6: the project's own SH-4 CPU (core/vnba/cpu).
+# Step 1: instruction semantics (vnba_sh4_isa.cpp, checked with vnba/tools/sh4_fuzz).
+# Step 2: interpreter, register banks, FPU mode, timeslice update (vnba_sh4_cpu.cpp).
+# Step 3: on-chip registers and peripherals, store queues (vnba_sh4_mmr.cpp).
+# Step 4: event scheduler (vnba_sh4_sched.cpp).
+# Step 5: address space and memory map (vnba_mem.cpp, plus hw/mem/CMakeLists.txt).
+# VNBA_OWN_SH4=OFF builds Flycast's for comparison.
+option(VNBA_OWN_SH4 "Use the project's own SH-4 CPU" ON)
+if(VNBA_OWN_SH4)
+	target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/cpu/vnba_sh4_isa.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/cpu/vnba_sh4_cpu.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/cpu/vnba_sh4_mmr.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/cpu/vnba_sh4_sched.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/../../vnba/cpu/vnba_mem.cpp)
+else()
+	target_sources(${PROJECT_NAME} PRIVATE interpr/sh4_fpu.cpp interpr/sh4_opcodes.cpp
+		interpr/sh4_interpreter.cpp sh4_cycles.cpp sh4_core_regs.cpp
+		sh4_mmr.cpp storeq.cpp modules/bsc.cpp modules/ccn.cpp modules/cpg.cpp modules/rtc.cpp
+		modules/serial.cpp modules/ubc.cpp sh4_sched.cpp sh4_mem.cpp)
 endif()
