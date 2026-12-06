@@ -791,10 +791,23 @@ void naomi_cart_Close()
 	naomi_default_eeprom = nullptr;
 }
 
+#ifdef VNBA_OWN_NAOMI
+namespace vnba::naomi {
+void serializeCart(Serializer& ser);
+void deserializeCart(Deserializer& deser);
+}
+#endif
+
 void naomi_cart_serialize(Serializer& ser)
 {
+#ifdef VNBA_OWN_NAOMI
+	// the ROM board registers are the project's own (core/vnba/naomi/vnba_naomi.cpp)
+	if (CurrentCartridge != nullptr)
+		vnba::naomi::serializeCart(ser);
+#else
 	if (CurrentCartridge != nullptr)
 		CurrentCartridge->Serialize(ser);
+#endif
 	touchscreen::serialize(ser);
 	printer::serialize(ser);
 	hopper::serialize(ser);
@@ -802,8 +815,13 @@ void naomi_cart_serialize(Serializer& ser)
 
 void naomi_cart_deserialize(Deserializer& deser)
 {
+#ifdef VNBA_OWN_NAOMI
+	if (CurrentCartridge != nullptr)
+		vnba::naomi::deserializeCart(deser);
+#else
 	if (CurrentCartridge != nullptr)
 		CurrentCartridge->Deserialize(deser);
+#endif
 	touchscreen::deserialize(deser);
 	printer::deserialize(deser);
 	hopper::deserialize(deser);

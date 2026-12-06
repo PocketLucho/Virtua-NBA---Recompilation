@@ -14,6 +14,9 @@ MapleInputState mapleInputState[4];
 extern bool maple_ddt_pending_reset;
 extern std::vector<std::pair<u32, std::vector<u32>>> mapleDmaOut;
 extern bool SDCKBOccupied;
+#ifdef VNBA_OWN_MAPLE
+namespace vnba::maple { std::shared_ptr<maple_device> createMie(); }
+#endif
 
 void (*MapleConfigMap::UpdateVibration)(u32 port, float power, float inclination, u32 duration_ms);
 
@@ -233,6 +236,13 @@ static void mcfg_Create(MapleDeviceType type, u32 bus, u32 port, s32 player_num 
 
 static void createNaomiDevices()
 {
+#ifdef VNBA_OWN_MAPLE
+	// the project's own MIE / JVS board (core/vnba/naomi/vnba_maple.cpp), alone on bus A:
+	// the game does not use the controllers and memory cards Flycast adds on buses B and C
+	if (MapleDevices[0][5] == nullptr)
+		vnba::maple::createMie()->Setup(0, 5);
+	return;
+#endif
 	const std::string& gameId = settings.content.gameId;
 	mcfg_Create(MDT_NaomiJamma, 0, 5);
 	if (settings.naomi.slave)
@@ -558,6 +568,18 @@ void mcfg_DeserializeDevices(Deserializer& deser)
 		{
 			u8 deviceType;
 			deser >> deviceType;
+#ifdef VNBA_OWN_MAPLE
+			if (deviceType == MDT_SegaController && MapleDevices[i][j] == nullptr) {
+				deser.skip<u8>();	// older state: Flycast's controller on bus B / C
+				continue;
+			}
+			if (deviceType == MDT_SegaVMU && MapleDevices[i][j] == nullptr) {
+				deser.skip(1 + 128 * 1024 + 192 + 48 * 32);	// and its memory card
+				continue;
+			}
+			if (deviceType != MDT_None && (deviceType != MDT_NaomiJamma || MapleDevices[i][j] == nullptr))
+				throw Deserializer::Exception("VNBA: unexpected Maple device in save state");
+#endif
 			if (deviceType != MDT_None)
 			{
 				if (!deser.rollback() && deviceType != MDT_NaomiJamma)
@@ -571,6 +593,9 @@ void mcfg_DeserializeDevices(Deserializer& deser)
 
 std::shared_ptr<MIE> getMieDevice()
 {
+#ifdef VNBA_OWN_MAPLE
+	return nullptr;	// not Flycast's MIE (only used by card readers)
+#endif
 	if (MapleDevices[0][5] == nullptr || MapleDevices[0][5]->get_device_type() != MDT_NaomiJamma)
 		return nullptr;
 	return std::static_pointer_cast<MIE>(MapleDevices[0][5]);

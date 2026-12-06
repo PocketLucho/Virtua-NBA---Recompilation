@@ -24,6 +24,29 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-06, tarde) — fase 2, hito 5: placa NAOMI propia
+
+- **Placa de ROM y registros de la placa** (`core/vnba/naomi/vnba_naomi.cpp`, CMake `VNBA_OWN_NAOMI`):
+  offsets PIO y DMA del cartucho (con el modo de 4 MB de las placas "M2"), DMA del cartucho a la RAM por
+  el bus G1 con la misma velocidad, registros DIMM / multiplaca / LED, bus G2 externo, y los dos chips de
+  número de serie X76F100 (`vnba_x76f100.h`) que la BIOS lee al arrancar. Flycast sigue cargando los
+  ficheros de la ROM (eso va en el hito 6).
+- **Maple, MIE y placa JVS** (`vnba_maple.cpp`, CMake `VNBA_OWN_MAPLE`): DMA de Maple con su tiempo de
+  bus, el puente MIE (subida de su programa, comandos 0x86, EEPROM del juego en `<juego>.eeprom`) y la
+  placa de E/S 837-13551 (botones, monederos, 8 analógicos) con el mapeo de botones del juego.
+- **Interfaz de sonido** (`core/vnba/sound/vnba_aica_if.cpp`, CMake `VNBA_OWN_SOUND_IF`): RAM de sonido,
+  reset del ARM, reloj de tiempo real, DMA del bus G2 y la parte de sonido de los estados guardados.
+- **Bus del sistema e interrupciones de Holly** (`core/vnba/board/vnba_holly.cpp`) y **BIOS / SRAM de
+  respaldo** (`vnba_nvmem.cpp`, `<juego>.nvmem`), dentro de `VNBA_OWN_BOARD`.
+- **Encuesta** `vnba/docs/naomi_survey.md` (`VNBA_NAOMI_SURVEY`): el juego solo usa el bus Maple A; ni
+  red, ni DIMM, ni descifrado, ni DMA G2.
+- **Validación**: RAM idéntica fotograma a fotograma frente a la versión anterior en la sesión completa
+  (12.100 fotogramas), arrancando con la BIOS real (3.000) y en el primer arranque sin EEPROM ni SRAM
+  (2.500); los ficheros `.eeprom` y `.nvmem` resultantes son idénticos. Guardar/cargar exacto; los estados
+  guardados con versiones anteriores se cargan (se ignoran el mando y la tarjeta de memoria que Flycast
+  conectaba en los buses B y C, que el juego no usa). Mismo rendimiento.
+- `lr_headless`: `LR_STATE_SAVE=<fichero>@N` / `LR_STATE_LOAD=<fichero>@N` para probar estados entre núcleos.
+
 ## Novedades (2026-12-06) — fase 2, hito 4: sonido propio
 
 - **CPU de sonido ARM7 propia** (`core/vnba/sound/vnba_arm7_core.h`, `vnba_arm7.cpp`): intérprete

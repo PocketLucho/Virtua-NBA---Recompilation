@@ -7,6 +7,7 @@
 #include "hw/sh4/sh4_sched.h"
 #include "network/ggpo.h"
 #include "hw/naomi/card_reader.h"
+#include "vnba/naomi/vnba_naomi_survey.h"
 
 #include <memory>
 
@@ -177,6 +178,7 @@ static void maple_DoDma()
 		u32 plen = (header_1 & 0xFF) + 1;			// transfer length (32-bit unit)
 		const u32 maple_op = (header_1 >> 8) & 7;	// Pattern selection: 0 - START, 2 - SDCKB occupy permission, 3 - RESET, 4 - SDCKB occupy cancel, 7 - NOP
 		const u32 bus = (header_1 >> 16) & 3;		// maple bus [0..3]
+		vnba::survey::naomiCount("maple op%u bus%u", maple_op, bus);
 
 		//this is kinda wrong .. but meh
 		//really need to properly process the commands at some point
@@ -209,6 +211,7 @@ static void maple_DoDma()
 			const u32 command = frame_header & 0xFF;
 			//Recipient address
 			const u32 reci = (frame_header >> 8) & 0xFF;//0-5;
+			vnba::survey::naomiCount("maple bus%u reci%02x cmd%02x", bus, reci, command);
 			//Sender address
 			//u32 send = (frame_header >> 16) & 0xFF;
 			//Number of additional words in frame

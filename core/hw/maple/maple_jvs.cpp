@@ -27,6 +27,7 @@
 #include "network/output.h"
 #include "hw/naomi/printer.h"
 #include "input/haptic.h"
+#include "vnba/naomi/vnba_naomi_survey.h"
 
 #include <algorithm>
 #include <array>
@@ -1303,6 +1304,7 @@ u32 BaseMIE::RawDma(const u32 *buffer_in, u32 buffer_in_len, u32 *buffer_out)
 	dma_count_in = buffer_in_len - 4;
 
 	const u32 cmd = *(u8*)buffer_in;
+	vnba::survey::naomiCount("mie cmd%02x len%u", cmd, buffer_in_len);
 
 	// delegate to subclass first
 	dma_buffer_out += 4;
@@ -1750,6 +1752,7 @@ void MIEImpl::handle_86_subcommand()
 		return;
 	}
 	u32 subcode = dma_buffer_in[0];
+	vnba::survey::naomiCount("mie 86 sub%02x", subcode);
 
 	// CT fw uses 13 as a 17, and 17 as 13 and also uses 19
 	if (crazy_mode)
@@ -2070,6 +2073,7 @@ u16 jvs_io_board::read_analog_axis(int player_num, int player_axis, bool inverte
 u32 jvs_io_board::handle_jvs_message(const u8 *buffer_in, u32 length_in, u8 *buffer_out)
 {
 	u8 jvs_cmd = buffer_in[0];
+	vnba::survey::naomiCount("jvs cmd%02x node%u", jvs_cmd, node_id);
 	if (jvs_cmd == 0xF0)		// JVS reset
 		// Nothing to do
 		return 0;
@@ -2217,6 +2221,7 @@ u32 jvs_io_board::handle_jvs_message(const u8 *buffer_in, u32 length_in, u8 *buf
 			JVS_STATUS1();	// status
 			for (u32 cmdi = 0; cmdi < length_in; )
 			{
+				vnba::survey::naomiCount("jvs in%02x %02x %02x", buffer_in[cmdi], buffer_in[cmdi + 1], buffer_in[cmdi + 2]);
 				switch (buffer_in[cmdi])
 				{
 				case 0x20:	// Read digital input

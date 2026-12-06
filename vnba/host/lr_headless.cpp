@@ -204,8 +204,38 @@ int main(int argc, char** argv) {
         for (size_t i = 0; ram && i < sz; i += 8) { uint64_t v; memcpy(&v, ram + i, 8); h = (h ^ v) * 1099511628211ull; }
         return h;
     };
+    // LR_STATE_SAVE=file@N writes a state after frame N; LR_STATE_LOAD=file@N replaces the state by
+    // that file after frame N (cross-version / cross-core save state test)
+    auto fileAt = [](const char *var, std::string& file) {
+        const char *v = getenv(var);
+        if (!v) return -1;
+        std::string s(v);
+        size_t at = s.rfind('@');
+        file = s.substr(0, at);
+        return atoi(s.c_str() + at + 1);
+    };
+    std::string saveFile, loadFile;
+    const int saveAt = fileAt("LR_STATE_SAVE", saveFile);
+    const int loadAt = fileAt("LR_STATE_LOAD", loadFile);
     for (cur_frame = 0; cur_frame < frames; cur_frame++) {
         retro_run();
+        if (cur_frame == saveAt) {
+            std::vector<uint8_t> b(retro_serialize_size());
+            bool ok = retro_serialize(b.data(), b.size());
+            FILE *f = fopen(saveFile.c_str(), "wb");
+            if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); }
+            fprintf(stderr, "STATE SAVE: %s (%zu bytes)\n", ok && f ? "ok" : "FAILED", b.size());
+        }
+        if (cur_frame == loadAt) {
+            std::vector<uint8_t> b;
+            if (FILE *f = fopen(loadFile.c_str(), "rb")) {
+                fseek(f, 0, SEEK_END); b.resize(ftell(f)); fseek(f, 0, SEEK_SET);
+                if (fread(b.data(), 1, b.size(), f) != b.size()) b.clear();
+                fclose(f);
+            }
+            bool ok = !b.empty() && retro_unserialize(b.data(), b.size());
+            fprintf(stderr, "STATE LOAD: %s (%zu bytes)\n", ok ? "ok" : "FAILED", b.size());
+        }
         if (cur_frame == stateAt && statePass == 0) {
             stateBuf.resize(retro_serialize_size());
             if (!retro_serialize(stateBuf.data(), stateBuf.size())) fprintf(stderr, "STATE TEST: serialize failed\n");
