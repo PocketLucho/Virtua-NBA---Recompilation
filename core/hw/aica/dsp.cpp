@@ -1,4 +1,5 @@
 #include "dsp.h"
+#include "vnba/sound/vnba_aica_survey.h"
 #include "aica.h"
 /*
 	DSP rec_v1
@@ -146,6 +147,12 @@ void step()
 	}
 	if (state.stopped)
 		return;
+	if (vnba_aica_survey_on) {
+		int n = 0;
+		for (u32 instr : DSPData->MPRO)
+			n += instr != 0;
+		VNBA_AICA_SURVEY("dsp step, %d instructions, rbl %u", n, state.RBL);
+	}
 	runStep();
 }
 

@@ -358,6 +358,7 @@ static std::map<std::string, std::string> coreOptions()
 	o["reicast_threaded_rendering"] = "enabled";
 	o["reicast_anisotropic_filtering"] = "4";
 	o["reicast_enable_rttb"] = "disabled";
+	o["reicast_enable_dsp"] = cfg.getb("dsp", true) ? "enabled" : "disabled";	// the sound chip's effects
 	return o;
 }
 static bool envCb(unsigned cmd, void *data)
@@ -535,6 +536,7 @@ public:
 	{
 		switch (row) {
 		case VR_WIDE: return cfg.getb("widescreen", true);
+		case VR_DSP: return cfg.getb("dsp", true);
 		case VR_FXAA: return cfg.getb("fxaa", false);
 		case VR_SORT: return cfg.getb("per_pixel", true);
 		case VR_VSYNC: return cfg.getb("vsync", true);
@@ -575,6 +577,7 @@ public:
 		case VR_FULL: setFullscreen(onOff((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)); return "";
 		case VR_VOL: cfg.set("volume", std::clamp(cfg.geti("volume", 100) + fwd * 10, 0, 100)); break;
 		case VR_LATENCY: cfg.set("latency", std::clamp(cfg.geti("latency", 2) + fwd, 0, 4)); break;
+		case VR_DSP: cfg.set("dsp", onOff(cfg.getb("dsp", true))); optionsChanged = true; break;
 		case VR_CHEAT: { std::string k = "cheat" + std::to_string(arg); cfg.set(k.c_str(), onOff(cfg.getb(k.c_str(), false))); break; }
 		case VR_REGION:
 			cfg.set("region", (cfg.geti("region", 1) + fwd + 4) % 4);

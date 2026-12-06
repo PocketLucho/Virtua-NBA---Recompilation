@@ -244,7 +244,7 @@ int rows(int p, Row *r)
 		add(VR_RES, K_CHOICE); add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
 		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
-		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); break;
+		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); add(VR_DSP, K_TOGGLE); break;
 	case P_CHEATS:
 		for (int i = 0; i < host->cheatCount() && n < 9; i++) add(VR_CHEAT, K_TOGGLE, i);
 		if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
@@ -285,6 +285,7 @@ std::string rowLabel(const Row& r)
 	case VR_FPS: return T("Mostrar FPS", "Show FPS");
 	case VR_VOL: return T("Volumen", "Volume");
 	case VR_LATENCY: return T("Latencia del audio", "Audio latency");
+	case VR_DSP: return T("Efectos de sonido (DSP)", "Sound effects (DSP)");
 	case VR_CHEAT: return host->cheatName(r.arg);
 	case VR_NOCHEATS: return T("No hay trucos para este juego", "No cheats for this game");
 	case VR_REGION: return T("País / región", "Country / region");
@@ -314,6 +315,7 @@ const char *rowHelp(const Row& r)
 	case VR_FULL: return T("También con F11 o Alt+Intro.", "Also with F11 or Alt+Enter.");
 	case VR_FPS: return T("Muestra los fotogramas por segundo en una esquina.", "Shows the frames per second in a corner.");
 	case VR_VOL: return T("Volumen general del juego.", "Overall game volume.");
+	case VR_DSP: return T("Los efectos del chip de sonido (como la reverberación), como en la recreativa.", "The sound chip's effects (such as reverb), as on the arcade machine.");
 	case VR_LATENCY: return T("Más bajo = sonido más inmediato; súbelo si se oyen cortes.", "Lower = more immediate sound; raise it if the sound crackles.");
 	case VR_CHEAT: return T("Se aplica al momento. Los trucos se desactivan al jugar online.", "Applies immediately. Cheats are disabled when playing online.");
 	case VR_NOCHEATS: return "";

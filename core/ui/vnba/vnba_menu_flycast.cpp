@@ -132,6 +132,7 @@ public:
 	{
 		switch (row) {
 		case VR_WIDE: return wideSetting();
+		case VR_DSP: return config::DSPEnabled;
 		case VR_FXAA: return config::Fxaa;
 		case VR_SORT: return perPixel();
 		case VR_VSYNC: return config::VSync;
@@ -171,6 +172,7 @@ public:
 		case VR_VSYNC: config::VSync = onOff(config::VSync); break;
 		case VR_FULL: sdl_set_fullscreen(onOff(sdl_is_fullscreen())); break;
 		case VR_FPS: config::ShowFPS = onOff(config::ShowFPS); break;
+		case VR_DSP: config::DSPEnabled = onOff(config::DSPEnabled); break;
 		case VR_VOL:
 			config::AudioVolume.set(std::clamp((int)config::AudioVolume + fwd * 10, 0, 100));
 			config::AudioVolume.calcDbPower();

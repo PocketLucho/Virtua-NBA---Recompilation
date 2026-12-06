@@ -1,4 +1,5 @@
 #include "aica_mem.h"
+#include "vnba/sound/vnba_aica_survey.h"
 #include "aica.h"
 #include "aica_if.h"
 #include "dsp.h"
@@ -102,6 +103,12 @@ void writeRegInternal(u32 addr, T data)
 {
 	constexpr size_t sz = sizeof(T);
 	addr &= 0x7FFF;
+	if (vnba_aica_survey_on) {
+		if (addr < 0x2000) VNBA_AICA_SURVEY("reg write channel +%02x", addr & 0x7f);
+		else if (addr < 0x3000) VNBA_AICA_SURVEY("reg write common %04x", addr & ~1u);
+		else if (data != 0) VNBA_AICA_SURVEY("reg write dsp nonzero %s", addr < 0x3200 ? "COEF" : addr < 0x3400 ? "MADRS" : addr < 0x3c00 ? "MPRO" : addr < 0x4500 ? "TEMP/MEMS" : "MIXS/EFREG/EXTS");
+		else VNBA_AICA_SURVEY("reg write dsp %s", addr < 0x3200 ? "COEF" : addr < 0x3400 ? "MADRS" : addr < 0x3c00 ? "MPRO" : addr < 0x4500 ? "TEMP/MEMS" : "MIXS/EFREG/EXTS");
+	}
 
 	if (addr < 0x2000)
 	{

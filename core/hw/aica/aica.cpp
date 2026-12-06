@@ -1,4 +1,5 @@
 #include "aica.h"
+#include "vnba/sound/vnba_aica_survey.h"
 #include "aica_if.h"
 #include "aica_mem.h"
 #include "sgc_if.h"
@@ -40,6 +41,7 @@ static u32 GetL(u32 which)
 static void update_arm_interrupts()
 {
 	u32 p_ints=SCIEB->full & SCIPD->full;
+	if (p_ints) VNBA_AICA_SURVEY("arm interrupts pending %03x", p_ints);
 
 	u32 Lval=0;
 	if (p_ints)
@@ -114,6 +116,7 @@ static void AicaInternalDMA()
 		return;
 
 	// Start dma
+	VNBA_AICA_SURVEY("internal dma gate %d dir %d", CommonData->DGATE, CommonData->DDIR);
 	DEBUG_LOG(AICA, "AICA internal DMA: DGATE %d DDIR %d DLG %x", CommonData->DGATE, CommonData->DDIR, CommonData->DLG);
 	if (CommonData->DGATE)
 	{
@@ -206,16 +209,19 @@ void writeTimerAndIntReg(u32 reg, T data)
 		break;
 
 	case TIMER_A:
+		VNBA_AICA_SURVEY("timer A write");
 		WriteMemArr(aica_reg, reg, data);
 		timers[0].RegisterWrite();
 		break;
 
 	case TIMER_B:
+		VNBA_AICA_SURVEY("timer B write");
 		WriteMemArr(aica_reg, reg, data);
 		timers[1].RegisterWrite();
 		break;
 
 	case TIMER_C:
+		VNBA_AICA_SURVEY("timer C write");
 		WriteMemArr(aica_reg, reg, data);
 		timers[2].RegisterWrite();
 		break;

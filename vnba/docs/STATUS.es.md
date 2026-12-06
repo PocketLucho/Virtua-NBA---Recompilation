@@ -1,6 +1,6 @@
 # Estado — Virtua NBA Recomp
 
-Última actualización: 2026-12-04
+Última actualización: 2026-12-06
 
 ## Funciona
 
@@ -23,6 +23,25 @@
     hash de la RAM en tiempo de guest; idéntica a Flycast en 360.000 timeslices.
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
+
+## Novedades (2026-12-06) — fase 2, hito 4: sonido propio
+
+- **CPU de sonido ARM7 propia** (`core/vnba/sound/vnba_arm7_core.h`, `vnba_arm7.cpp`): intérprete
+  validado instrucción a instrucción contra el de Flycast con un fuzzer diferencial
+  (`vnba/tools/arm7_fuzz/run.sh`: 3 millones de instrucciones aleatorias, 0 diferencias).
+- **Chip AICA propio**: registros, temporizadores e interrupciones (`vnba_aica.cpp`), los 64 canales y
+  la mezcla (`vnba_aica_channels.cpp`) y el DSP de efectos (`vnba_aica_dsp.cpp`). Opciones CMake
+  `VNBA_OWN_SOUND_CPU` / `VNBA_OWN_SOUND_CHIP` (OFF = Flycast, para comparar).
+- **Encuesta** (`vnba/docs/aica_survey.md`, `VNBA_AICA_SURVEY=<fichero>`): ADPCM, PCM 16/8 bits con bucles,
+  envolvente, filtro, envíos al DSP, temporizador B; sin DMA ni MIDI.
+- **Validación**: audio (`LR_AUDIO_DUMP`) y RAM idénticos byte a byte en toda la sesión frente a Flycast
+  con su intérprete ARM; DSP idéntico con los efectos activados.
+- **Cambios que se oyen**: la temporización del ARM es la del intérprete (antes, recompilador), así que el
+  sonido y la partida se desarrollan algo distinto desde el fotograma 241; y el **DSP** (efectos como la
+  reverberación, que el juego programa) ahora se activa: Audio → «Efectos de sonido (DSP)», activado por
+  defecto (Flycast lo traía desactivado).
+- **Resuelto**: cargar un estado reproduce exactamente la misma partida (antes, con el recompilador ARM,
+  no).
 
 ## Novedades (2026-12-05) — fase 2, hito 3 completo: entrada del renderizador propia
 

@@ -121,8 +121,14 @@ static void video_cb(const void* data, unsigned w, unsigned h, size_t) {
     char path[512]; snprintf(path, sizeof path, "%s/frame_%05d.ppm", outdir.c_str(), cur_frame);
     write_ppm(path, px, w, h);
 }
-static void audio_cb(int16_t, int16_t) {}
-static size_t audio_batch_cb(const int16_t*, size_t f) { return f; }
+// LR_AUDIO_DUMP=<file>: raw 16-bit stereo samples, for sample-exact comparisons
+static FILE *audio_dump() {
+    static FILE *f = nullptr; static bool tried = false;
+    if (!tried) { tried = true; if (const char *p = getenv("LR_AUDIO_DUMP")) f = fopen(p, "wb"); }
+    return f;
+}
+static void audio_cb(int16_t l, int16_t r) { if (FILE *f = audio_dump()) { int16_t s[2] = { l, r }; fwrite(s, 2, 2, f); } }
+static size_t audio_batch_cb(const int16_t *d, size_t f) { if (FILE *o = audio_dump()) fwrite(d, 4, f, o); return f; }
 static void input_poll_cb() {
     auto it = script.find(cur_frame);
     if (it != script.end()) for (auto& [p, id, v] : it->second) pad[p][id] = v;

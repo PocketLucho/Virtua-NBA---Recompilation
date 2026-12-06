@@ -20,6 +20,7 @@
 
 #include "sgc_if.h"
 #include "aica.h"
+#include "vnba/sound/vnba_aica_survey.h"
 #include "aica_if.h"
 #include "aica_mem.h"
 #include "dsp.h"
@@ -762,6 +763,11 @@ struct ChannelEx
 		adpcm.Reset(this);
 
 		(this->*StepStreamInitial)();
+		VNBA_AICA_SURVEY("keyon fmt %d loop %d lpslnk %d ssctl %d", ccd->PCMS, ccd->LPCTL, ccd->LPSLNK, ccd->SSCTL);
+		VNBA_AICA_SURVEY("keyon filter %s q %d voff %d", ccd->LPOFF ? "off" : "on", ccd->Q, ccd->VOFF);
+		VNBA_AICA_SURVEY("keyon alfo %d/%d plfo %d/%d lfore %d", ccd->ALFOS, ccd->ALFOWS, ccd->PLFOS, ccd->PLFOWS, ccd->LFORE);
+		VNBA_AICA_SURVEY("keyon direct %d dsp send %d (mix %d)", ccd->DISDL, ccd->IMXL, ccd->ISEL);
+		VNBA_AICA_SURVEY("keyon krs %d", ccd->KRS);
 		key_printf("[%d] KEY_ON %s @ %g Hz, loop %d - AEG AR %d DC1R %d DC2V %d DC2R %d RR %d - KRS %d OCT %d FNS %d - SA %x LSA %x LEA %x",
 				ChannelNumber, stream_names[ccd->PCMS], (44100.0 * update_rate) / 1024, ccd->LPCTL,
 				ccd->AR, ccd->D1R, ccd->DL << 5, ccd->D2R, ccd->RR,

@@ -5,6 +5,7 @@
 */
 
 #include "aica_if.h"
+#include "vnba/sound/vnba_aica_survey.h"
 #include "aica_mem.h"
 #include "hw/holly/sb.h"
 #include "hw/holly/holly_intc.h"
@@ -386,6 +387,7 @@ static void Write_SB_ADST(u32 addr, u32 data)
 				return;
 			}
 
+			VNBA_AICA_SURVEY("g2 dma dir %d len %x", SB_ADDIR, SB_ADLEN & 0x7fffffff);
 			if (SB_ADDIR == 1)
 			{
 				//swap direction
