@@ -20,20 +20,15 @@
 //
 // Its input is the project's own too: the tile accelerator parser (vnba_ta.cpp), texture
 // decoding and cache (vnba_tex.cpp) and the TA-to-screen transform (vnba_view.cpp). From
-// Flycast it still takes the interface around it (the Renderer class, the TA context with the
-// game's display lists, the register and VRAM accessors). VNBA_TA_VERIFY=1 and
-// VNBA_TEX_VERIFY=1 run Flycast's parser, transform and texture cache alongside and report any
-// difference.
-//
-// Selected with VNBA_RENDERER=own (libretro build: the project's own program).
+// Flycast it still takes the Renderer class and the TA context structures (rend_context).
+// (Until milestone 6 it was checked against Flycast's parser, transform and texture cache with
+// VNBA_TA_VERIFY / VNBA_TEX_VERIFY; with Flycast's renderers gone it is the only renderer.)
 #include "types.h"
 #include "hw/pvr/Renderer_if.h"
 #include "hw/pvr/ta.h"
 #include "hw/pvr/ta_ctx.h"
 #include "hw/pvr/pvr_regs.h"
-#include "rend/TexCache.h"
-#include "rend/texconv.h"
-#include "rend/transform_matrix.h"
+#include "rend/texconv.h"	// TextureType
 #include "wsi/gl_context.h"
 #include <glsym/glsym.h>	// glClipControl (resolved by libretro-common with the other entry points)
 #include "cfg/option.h"
@@ -50,6 +45,12 @@
 #endif
 
 extern bool vnba_renderer_per_pixel;
+
+namespace {
+// LoD bias for the mipmap "D adjust" parameter (an approximation that only sharpens: the
+// hardware's 1.0 = no change, smaller values pick larger levels)
+constexpr float kLodBias[16] = { 0.f, -4.f, -2.f, -1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+}
 
 #ifndef GL_TEXTURE_MAX_ANISOTROPY
 #define GL_TEXTURE_MAX_ANISOTROPY 0x84FE
@@ -419,36 +420,6 @@ void uploadTexture(vnba::Texture& tex, const vnba::Decoded& d)
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 }
 
-// Debugging (VNBA_TEX_VERIFY): Flycast's texture cache, run alongside; its uploads only
-// record what they would have uploaded.
-class FlycastTexture final : public BaseTextureCacheData
-{
-public:
-	FlycastTexture(TSP tsp, TCW tcw, int area) : BaseTextureCacheData(tsp, tcw, area) {}
-	u64 hash = 0;
-	int w = 0, h = 0;
-	bool mip = false;
-	TextureType type = TextureType::_8888;
-	std::string GetId() override { return "verify"; }
-	void UploadToGPU(int width, int height, const u8 *data, bool mipmapped, bool mipmapsIncluded) override
-	{
-		const u32 bpp = tex_type == TextureType::_8888 ? 4 : tex_type == TextureType::_8 ? 1 : 2;
-		size_t pixels = (size_t)width * height;
-		if (mipmapsIncluded) {
-			pixels = 0;
-			for (int s = 1; s <= width; s <<= 1)
-				pixels += (size_t)s * s;
-		}
-		hash = vnba::hashPixels(data, pixels * bpp);
-		w = width; h = height; mip = mipmapsIncluded; type = tex_type;
-	}
-};
-class FlycastTextureCache final : public BaseTextureCache<FlycastTexture>
-{
-public:
-	void Cleanup() { CollectCleanup(); }
-};
-
 // ------------------------------------------------------------------ render target
 struct Target {
 	GLuint fbo = 0, color = 0, depth = 0;
@@ -517,17 +488,11 @@ class VnbaGLRenderer final : public Renderer
 	int abufW = 0, abufH = 0;
 	u32 maxNodes = 0;
 	Target main, rtt;
-	const bool verifyTa = getenv("VNBA_TA_VERIFY") != nullptr;
 	const u32 debugSkipFirst = getenv("VNBA_SKIP_FIRST") ? (u32)atoi(getenv("VNBA_SKIP_FIRST")) : ~0u;
 	float maxAnisotropy = 1.f;
 	vnba::TextureCache cache;
-	FlycastTextureCache flycastCache;	// VNBA_TEX_VERIFY
-	const bool verifyTex = getenv("VNBA_TEX_VERIFY") != nullptr;
-	u32 texChecks = 0, texMismatches = 0;
 	u32 palette[1024] {};
 	vnba::View view;
-	TransformMatrix flycastMatrices;	// VNBA_TA_VERIFY
-	u32 viewMismatches = 0;
 	rend_context *ctx = nullptr;
 	float fogTable[256] {};
 	bool frameRendered = false;
@@ -575,7 +540,7 @@ class VnbaGLRenderer final : public Renderer
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, pp.tsp.ClampU ? GL_CLAMP_TO_EDGE : (pp.tsp.FlipU ? GL_MIRRORED_REPEAT : GL_REPEAT));
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, pp.tsp.ClampV ? GL_CLAMP_TO_EDGE : (pp.tsp.FlipV ? GL_MIRRORED_REPEAT : GL_REPEAT));
 			if (mip)
-				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, D_Adjust_LoD_Bias[pp.tsp.MipMapD]);
+				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, kLodBias[pp.tsp.MipMapD]);
 			if (maxAnisotropy > 1.f)	// the frontend's anisotropic filtering option
 				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY,
 						linear && config::AnisotropicFiltering > 1 ? std::min<float>(config::AnisotropicFiltering, maxAnisotropy) : 1.f);
@@ -588,14 +553,6 @@ class VnbaGLRenderer final : public Renderer
 		// tile clipping: "outside" keeps the rectangle (scissor), "inside" removes it (shader)
 		Rect r;
 		const vnba::Clip clip = view.tileClip(pp.tileclip, r);
-		if (verifyTa) {
-			Rect fr;
-			const TileClipping fc = flycastMatrices.getTileClip(pp.tileclip, fr);
-			const bool same = (int)fc == (clip == vnba::Clip::Inside ? 0 : clip == vnba::Clip::Off ? 1 : 2)
-					&& (clip == vnba::Clip::Off || (fr.origin == r.origin && fr.size == r.size));
-			if (!same && ++viewMismatches <= 20)
-				fprintf(stderr, "VNBA view verify: tile clip %08x differs\n", pp.tileclip);
-		}
 		glUniform1i(u.clipInside, clip == vnba::Clip::Inside);
 		if (clip == vnba::Clip::Inside)
 			glUniform4f(u.clipRect, (float)r.origin.x, (float)r.origin.y, (float)r.bottomRight().x, (float)r.bottomRight().y);
@@ -1019,7 +976,6 @@ public:
 	{
 		vnba_renderer_per_pixel = false;
 		cache.clear();
-		flycastCache.Clear();
 		main.release();
 		rtt.release();
 		GLuint progs[] = { progOpaque, progTrans, progResolve, progColor, progModvol, progCopy, progTrModvol };
@@ -1036,7 +992,6 @@ public:
 	{
 		if (resetTextureCache) {
 			cache.clear();
-			flycastCache.Clear();
 			resetTextureCache = false;
 		}
 		static const bool noCache = getenv("VNBA_TEX_NOCACHE") != nullptr;	// debugging
@@ -1045,23 +1000,7 @@ public:
 		cache.newFrame();
 		ctx = &taCtx->rend;
 		const vnba::TextureGetter getTex = [this](TSP tsp, TCW tcw, int area) { return GetTexture(tsp, tcw, area); };
-		if (verifyTa) {
-			// debugging: decode with Flycast's parser too and compare
-			rend_context before = taCtx->rend;
-			ta_parse(taCtx, true);
-			rend_context reference = taCtx->rend;
-			taCtx->rend = before;
-			vnba::taParse(taCtx, getTex);
-			static u32 renders, mismatches;
-			const std::string d = vnba::taCompare(reference, taCtx->rend);
-			renders++;
-			if (!d.empty() && ++mismatches <= 20)
-				fprintf(stderr, "VNBA TA verify: render %u differs: %s\n", renders - 1, d.c_str());
-			if (renders % 500 == 0)
-				fprintf(stderr, "VNBA TA verify: %u renders, %u differ\n", renders, mismatches);
-		}
-		else
-			vnba::taParse(taCtx, getTex);
+		vnba::taParse(taCtx, getTex);
 		if (const char *d = getenv("VNBA_POLY_DUMP")) {	// debugging: dump the lists of render #n
 			static int n = -1;
 			if (++n == atoi(d)) {
@@ -1101,36 +1040,8 @@ public:
 	BaseTextureCacheData *GetTexture(TSP tsp, TCW tcw, int area) override
 	{
 		vnba::Texture *t = cache.get(tsp, tcw, area);
-		if (verifyTex)
-			verifyTexture(t, tsp, tcw, area);
 		// the polygon parameters keep an opaque pointer: only this renderer reads it
 		return reinterpret_cast<BaseTextureCacheData *>(t);
-	}
-
-	// debugging: compare with what Flycast's texture cache decodes for the same request
-	void verifyTexture(vnba::Texture *t, TSP tsp, TCW tcw, int area)
-	{
-		FlycastTexture *f = flycastCache.getTextureCacheData(tsp, tcw, area);
-		const bool fOk = !f->NeedsUpdate() || f->Update();
-		if (t != nullptr && t->rtt)
-			return;
-		texChecks++;
-		const char *what = nullptr;
-		if ((t != nullptr) != fOk)
-			what = "validity";
-		else if (t != nullptr && (t->type != f->type || (int)t->width != f->w || (int)t->height != f->h || t->mipmapped != f->mip))
-			what = "format";
-		else if (t != nullptr && t->decodedHash != f->hash) {
-			// planar textures narrower than their size leave the rest undefined in Flycast
-			const bool planar = tcw.ScanOrder && tcw.PixelFmt <= 4 && !(tcw.VQ_Comp && tcw.MipMapped);
-			if (!(planar && tcw.StrideSel))
-				what = "pixels";
-		}
-		if (what != nullptr && ++texMismatches <= 20)
-			fprintf(stderr, "VNBA tex verify: %s differ: tcw %08x tsp %08x area %d type %d/%d %ux%u/%dx%d mip %d/%d\n", what, tcw.full, tsp.full, area,
-					t ? (int)t->type : -1, (int)f->type, t ? t->width : 0, t ? t->height : 0, f->w, f->h, t ? t->mipmapped : 0, f->mip);
-		if (texChecks % 20000 == 0)
-			fprintf(stderr, "VNBA tex verify: %u checks, %u differ\n", texChecks, texMismatches);
 	}
 
 	bool Render() override
@@ -1141,13 +1052,6 @@ public:
 		const bool isRtt = ctx->isRTT;
 		const int w = ctx->framebufferWidth, h = ctx->framebufferHeight;
 		view.calc(ctx, w, h);
-		if (verifyTa) {
-			flycastMatrices.CalcMatrices(ctx, w, h);
-			const Rect a = view.baseScissor(), b = flycastMatrices.getBaseScissor();
-			if ((view.ndc() != flycastMatrices.GetNormalMatrix() || view.viewport() != flycastMatrices.GetViewportMatrix()
-					|| a.origin != b.origin || a.size != b.size) && ++viewMismatches <= 20)
-				fprintf(stderr, "VNBA view verify: matrices or base clip differ (rtt %d)\n", ctx->isRTT);
-		}
 		Target& t = isRtt ? rtt : main;
 		t.ensure(w, h);
 
@@ -1179,8 +1083,6 @@ public:
 			frameRendered = true;
 		}
 		cache.cleanup();
-		if (verifyTex)
-			flycastCache.Cleanup();
 		return !isRtt;
 	}
 
@@ -1190,13 +1092,6 @@ public:
 		std::vector<u32> pixels;
 		int w, h;
 		vnba::readFramebuffer(info, pixels, w, h);
-		if (verifyTex) {
-			PixelBuffer<u32> pb;
-			int fw, fh;
-			ReadFramebuffer(info, pb, fw, fh);
-			if (fw != w || fh != h || memcmp(pb.data(), pixels.data(), pixels.size() * 4) != 0)
-				fprintf(stderr, "VNBA tex verify: frame buffer read differs\n");
-		}
 		if (!fbTex) glGenTextures(1, &fbTex);
 		glBindTexture(GL_TEXTURE_2D, fbTex);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());

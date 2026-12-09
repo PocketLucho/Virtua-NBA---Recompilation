@@ -1,6 +1,6 @@
 # Estado — Virtua NBA Recomp
 
-Última actualización: 2026-12-06
+Última actualización: 2026-12-09
 
 ## Funciona
 
@@ -23,6 +23,30 @@
     hash de la RAM en tiempo de guest; idéntica a Flycast en 360.000 timeslices.
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
+
+## Novedades (2026-12-09) — fase 2, hito 6 (quitar Flycast): CPU y vídeo propios
+
+- **CPU SH-4 propia** (`core/vnba/cpu/`, CMake `VNBA_OWN_SH4`): semántica de las 212 formas de instrucción
+  (`vnba_sh4_isa.cpp`, comprobada con el fuzzer `vnba/tools/sh4_fuzz/run.sh`), intérprete y bancos de
+  registros, modo de la FPU (`vnba_sh4_cpu.cpp`), registros internos y periféricos, store queues
+  (`vnba_sh4_mmr.cpp`), planificador de eventos (`vnba_sh4_sched.cpp`), espacio de direcciones y mapa de
+  memoria NAOMI (`vnba_mem.cpp`), MMU (`vnba_mmu.cpp`), tabla de senos de FSCA (`vnba_sh4_rom.cpp`) y el
+  análisis de bloques del código sin bloque precompilado, como la BIOS (`vnba_block.cpp`;
+  `VNBA_BLOCK_VERIFY=1` lo compara con el decodificador de Flycast).
+- **Vídeo propio** (`core/vnba/render/`, CMake `VNBA_OWN_VIDEO`): registros del PowerVR2 y sus DMA del bus
+  del sistema (`vnba_pvr.cpp`), generador de sincronismo con sus interrupciones de línea (`vnba_spg.cpp`),
+  acceso a la VRAM por las ventanas de 64 y 32 bits y conversor YUV (`vnba_pvr_mem.cpp`), entrada del
+  tile accelerator con su máquina de estados e interrupciones de fin de lista, y contextos de listas
+  (`vnba_ta_fifo.cpp`), y la parte del emulador del renderizado: cola de dibujo, presentación, volcado del
+  frame buffer (`vnba_renderer_if.cpp`). Sin Elan (eso es NAOMI 2).
+- **El renderizador propio es el único** en la build libretro/OpenGL: fuera los de Flycast (OpenGL,
+  OpenGL por píxel, Vulkan, DirectX), su analizador de listas y sus utilidades; fuera también los modos de
+  comparación `VNBA_TA_VERIFY` / `VNBA_TEX_VERIFY` (ya cumplieron). El programa propio quita las opciones
+  "Gráficos" y "Transparencias precisas". Necesita OpenGL 4.3: sin él el juego no se ve (antes se usaba
+  el de Flycast como respaldo).
+- **Validación**: RAM idéntica fotograma a fotograma frente a la versión anterior (sesión de 12.100
+  fotogramas y arranque con la BIOS real, 3.000), guardar/cargar exacto, y las capturas del renderizador
+  propio idénticas píxel a píxel.
 
 ## Novedades (2026-12-06, tarde) — fase 2, hito 5: placa NAOMI propia
 

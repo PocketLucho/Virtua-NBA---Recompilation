@@ -21,9 +21,16 @@
 #include <cmath>
 #include <cstring>
 
-extern float vnba_sprite_squeeze;	// ta_vtx.cpp: widescreen settings, set by the frontend
+// widescreen settings for 2D sprites, set by the frontend (aot_boot.cpp)
+#ifdef VNBA_OWN_RENDERER
+float vnba_sprite_squeeze = 1.f;
+float vnba_sprite_keep_z = 0.f;
+bool vnba_sprite_fill_edges = true;
+#else
+extern float vnba_sprite_squeeze;	// ta_vtx.cpp
 extern float vnba_sprite_keep_z;
 extern bool vnba_sprite_fill_edges;
+#endif
 void vnba_pvr_survey(const rend_context& r);
 
 namespace vnba {

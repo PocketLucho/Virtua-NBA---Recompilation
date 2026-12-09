@@ -1,3 +1,14 @@
+if(VNBA_OWN_RENDERER)
+    # VIRTUA NBA - RECOMP: the project's own renderer only (core/hw/pvr/CMakeLists.txt). Of
+    # Flycast's rendering code only what its lifecycle code and libretro shell still name remains
+    # (on-screen messages; custom textures and the VRAM write protection of its texture cache,
+    # inactive with the own renderer), until those are replaced.
+    target_sources(${PROJECT_NAME} PRIVATE osd.cpp osd.h CustomTexture.cpp CustomTexture.h
+        TexCache.cpp TexCache.h texconv.cpp texconv.h)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE USE_OPENGL)
+    return()
+endif()
+
 target_sources(${PROJECT_NAME} PRIVATE
         CustomTexture.cpp
         CustomTexture.h

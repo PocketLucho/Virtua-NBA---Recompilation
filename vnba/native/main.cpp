@@ -352,7 +352,7 @@ static std::map<std::string, std::string> coreOptions()
 	std::map<std::string, std::string> o;
 	o["reicast_internal_resolution"] = kResOpt[std::clamp(cfg.geti("res", 2), 0, 7)];
 	o["reicast_widescreen_hack"] = cfg.getb("widescreen", true) ? "enabled" : "disabled";
-	o["reicast_alpha_sorting"] = cfg.getb("per_pixel", true) ? "per-pixel (accurate)" : "per-triangle (normal)";
+	o["reicast_alpha_sorting"] = "per-pixel (accurate)";
 	o["reicast_oit_layers"] = "64";
 	o["reicast_region"] = kRegionOpt[std::clamp(cfg.geti("region", 1), 0, 3)];
 	o["reicast_threaded_rendering"] = "enabled";
@@ -500,7 +500,8 @@ public:
 		}
 		return l.rfind("es", 0) != 0;
 	}
-	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS; }
+	// one renderer (the project's own, always sorting per pixel): no API or sorting choice
+	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS && row != VR_API && row != VR_SORT; }
 	int cheatCount() override { return (int)std::size(kCheats); }
 	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
 	std::string value(VnbaRow row) override
@@ -618,7 +619,7 @@ public:
 		VnbaMenuStatus s;
 		if (exists(romPath)) s.rom = "virnba.zip";
 		s.blocks = core.retro_vnba_block_count ? core.retro_vnba_block_count() : 0;
-		s.graphics = std::string("OpenGL") + (cfg.getb("per_pixel", true) ? T(" · por píxel", " · per pixel") : "");
+		s.graphics = std::string("OpenGL 4.3") + T(" · por píxel", " · per pixel");
 		if (pad) s.gamepad = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Gamepad";
 		return s;
 	}
@@ -671,15 +672,7 @@ int main(int argc, char **argv)
 	setenv("VNBA_DATA_DIR", dataDir.c_str(), 1);
 #endif
 	applyWidescreenEnv();
-	// renderer: the project's own (phase 2, milestone 3) or Flycast's; the core falls back to
-	// Flycast's by itself when the GPU lacks OpenGL 4.3
-	if (cfg.gets("renderer", "own") == "own") {
-#ifdef _WIN32
-		_putenv_s("VNBA_RENDERER", "own");
-#else
-		setenv("VNBA_RENDERER", "own", 1);
-#endif
-	}
+	// renderer: the project's own is the only one (phase 2, milestone 6); it needs OpenGL 4.3
 
 	// window + OpenGL 4.3 core (per-pixel sorting), 3.3 core otherwise
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -694,7 +687,8 @@ int main(int argc, char **argv)
 		window = SDL_CreateWindow(VNBA_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
 		if (window && (glctx = SDL_GL_CreateContext(window)) != nullptr) break;
 		if (window) { SDL_DestroyWindow(window); window = nullptr; }
-		if (v == 43) cfg.set("per_pixel", 0);	// no OpenGL 4.3: per-triangle sorting
+		if (v == 43)	// no OpenGL 4.3: the core's renderer cannot start (nothing is drawn)
+			fprintf(stderr, "OpenGL 4.3 not available: the game picture needs it\n");
 	}
 	if (!window || !glctx || !loadGL()) { message("No se ha podido iniciar OpenGL 3.3.", "Could not start OpenGL 3.3."); return 1; }
 	SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0);
