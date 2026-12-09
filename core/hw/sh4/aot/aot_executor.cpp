@@ -31,6 +31,7 @@
 #include <string>
 #include "hw/sh4/sh4_opcode_list.h"
 #include "hw/sh4/dyna/blockmanager.h"
+#include "vnba/cpu/vnba_block.h"
 
 int UpdateSystem_INTC();
 void aot_dump_block(RuntimeBlockInfo *block);
@@ -692,19 +693,51 @@ private:
 		Fallback& fb = fallbacks[key(pc, fpu)];
 		if (fb.size == 0 || fnv1a(pc, fb.size) != fb.hash)
 		{
-			RuntimeBlockInfo rbi;
-			if (!rbi.Setup(pc, ctx->fpscr) || rbi.sh4_code_size == 0)
+			// VNBA_AOT_DUMP (builder): the recompiler's decoder, which also emits C++ for the block;
+			// otherwise the project's own block analysis (core/vnba/cpu/vnba_block.cpp)
+			static const bool dump = getenv("VNBA_AOT_DUMP") != nullptr;
+			static const bool verifyBlocks = getenv("VNBA_BLOCK_VERIFY") != nullptr;
+			if (dump || verifyBlocks)
 			{
-				// exception raised while decoding: let the interpreter handle it
-				interpOps++;
-				ExecuteOpcode(ReadNexOp());
-				return;
+				RuntimeBlockInfo rbi;
+				if (!rbi.Setup(pc, ctx->fpscr) || rbi.sh4_code_size == 0)
+				{
+					// exception raised while decoding: let the interpreter handle it
+					interpOps++;
+					ExecuteOpcode(ReadNexOp());
+					return;
+				}
+				if (dump)
+					aot_dump_block(&rbi);
+				fb.size = rbi.sh4_code_size;
+				fb.cycles = rbi.guest_cycles;
+				fb.intr = rbi.BlockType == BET_StaticIntr || rbi.BlockType == BET_DynamicIntr;
+				if (verifyBlocks) {
+					vnba::sh4::BlockInfo own;
+					if (!vnba::sh4::analyzeBlock(pc, ctx->fpscr, own))
+						WARN_LOG(INTERPRETER, "VNBA block verify %08x: own analysis raised an exception", pc);
+					else if (own.size != fb.size || own.cycles != fb.cycles || own.checksInterrupts() != fb.intr)
+						WARN_LOG(INTERPRETER, "VNBA block verify %08x fpscr %x: size %u/%u cycles %u/%u intr %d/%d", pc,
+								ctx->fpscr.full, own.size, fb.size, own.cycles, fb.cycles, own.checksInterrupts(), fb.intr);
+					static u64 checked;
+					if ((++checked & 1023) == 0)
+						NOTICE_LOG(INTERPRETER, "VNBA block verify: %llu blocks checked", (unsigned long long)checked);
+				}
 			}
-			aot_dump_block(&rbi);	// emits C++ for the missing block when VNBA_AOT_DUMP is set
-			fb.size = rbi.sh4_code_size;
+			else
+			{
+				vnba::sh4::BlockInfo info;
+				if (!vnba::sh4::analyzeBlock(pc, ctx->fpscr, info) || info.size == 0)
+				{
+					interpOps++;
+					ExecuteOpcode(ReadNexOp());
+					return;
+				}
+				fb.size = info.size;
+				fb.cycles = info.cycles;
+				fb.intr = info.checksInterrupts();
+			}
 			fb.hash = fnv1a(pc, fb.size);
-			fb.cycles = rbi.guest_cycles;
-			fb.intr = rbi.BlockType == BET_StaticIntr || rbi.BlockType == BET_DynamicIntr;
 			if (missLog)
 				fprintf(missLog, "%08x %06x %08x %u frame-run %llu\n", pc, fpu, fb.hash, fb.size, (unsigned long long)blockRuns);
 		}
