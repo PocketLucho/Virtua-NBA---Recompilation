@@ -34,6 +34,9 @@
 #include "hw/sh4/dyna/blockmanager.h"
 #endif
 #include "vnba/cpu/vnba_block.h"
+#ifdef VNBA_OWN_FRONT
+namespace vnba::gen { [[noreturn]] void generate(); }	// vnba_gen.cpp
+#endif
 
 int UpdateSystem_INTC();
 #ifndef VNBA_OWN_FRONT
@@ -613,7 +616,13 @@ private:
 				// whole machine state replaced: drop all block/page state
 				resetAotState();
 				aot_bios_read_watch = true;	// warn about BIOS reads outside the saved windows
-#ifndef VNBA_OWN_FRONT	// (generating the game code is the builder's job)
+#ifdef VNBA_OWN_FRONT
+				if (getenv("VNBA_GENERATE") != nullptr)
+				{
+					// builder: the program is in RAM now, write the game module's sources
+					vnba::gen::generate();
+				}
+#else
 				if (getenv("VNBA_AOT_STATIC") != nullptr)
 				{
 					// offline coverage generation: the program is in RAM now

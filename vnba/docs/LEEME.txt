@@ -22,16 +22,13 @@ OPCIONES (tecla Tab o el menú)
 - General: Región (Japón, EE. UU., Exportación, Corea). La primera vez que uses una región
   hace falta naomi.zip.
 - Menú: Reiniciar, Trucos (reloj de partido infinito, reloj de posesión infinito).
-- Red: juego online con GGPO (experimental). Los dos jugadores con la misma versión, el
-  mismo romset y la misma opción de panorámico.
 
 PROBLEMAS
 - "Falta el código del juego": ejecuta CONSTRUIR_JUEGO.bat.
 - Tras actualizar el .exe a una versión nueva: vuelve a ejecutar CONSTRUIR_JUEGO.bat.
 - Arranque raro: borra data\vnba_boot_*.state (se vuelve a crear con naomi.zip).
 
-Licencia GPL v2 (basado en Flycast). Código fuente:
-https://github.com/PocketLucho/Virtua-NBA---Recompilation
+REQUISITOS: Windows 10/11 de 64 bits y una tarjeta gráfica con OpenGL 4.3.
 
-PRUEBA DE LA FASE 2 (experimental): VirtuaNBA-Native.exe es el programa propio del proyecto, con
-los mismos menús. Usa el mismo vnba_game.dll. Aún sin juego online ni reasignar botones.
+Licencia GPL v2 (nació de Flycast; hoy el programa es código propio del proyecto). Código fuente:
+https://github.com/PocketLucho/Virtua-NBA---Recompilation

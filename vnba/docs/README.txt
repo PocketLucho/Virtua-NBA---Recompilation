@@ -21,16 +21,13 @@ OPTIONS (Tab key or the menu)
 - General: Region (Japan, USA, Export, Korea). naomi.zip is needed the first time a region
   is used.
 - Menu: Reset, Cheats (infinite game clock, infinite shot clock).
-- Network: online play with GGPO (experimental). Both players need the same version, the
-  same romset and the same widescreen setting.
 
 TROUBLESHOOTING
 - "Game code module not found": run BUILD_GAME.bat.
 - After updating the .exe to a new version: run BUILD_GAME.bat again.
 - Boot problems: delete data\vnba_boot_*.state (recreated with naomi.zip).
 
-GPL v2 license (based on Flycast). Source code:
-https://github.com/PocketLucho/Virtua-NBA---Recompilation
+REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3.
 
-PHASE 2 PREVIEW (experimental): VirtuaNBA-Native.exe is the project's own program, with the same
-menus. It uses the same vnba_game.dll. No online play or button remapping yet.
+GPL v2 license (it started from Flycast; the program is now the project's own code). Source code:
+https://github.com/PocketLucho/Virtua-NBA---Recompilation

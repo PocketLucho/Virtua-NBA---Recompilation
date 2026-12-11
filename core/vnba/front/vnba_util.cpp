@@ -5,16 +5,17 @@
 #include "stdclass.h"
 #include "serialize.h"
 #include "oslib/oslib.h"
+#include "vnba_front.h"
 #include <chrono>
 #include <nowide/cstdio.hpp>
 
 // trimmed by trim_ws / trim_trailing_ws: spaces and NULs
 const std::string defaultWs(" \0", 2);
 
-// files the program writes (boot snapshots): relative to the working directory, as under libretro
+// files the program writes (boot snapshots): in the data folder (with the BIOS)
 std::string get_writable_data_path(const std::string& filename)
 {
-	return filename;
+	return vnba::front::dataDir() + filename;
 }
 
 bool file_exists(const std::string& filename)

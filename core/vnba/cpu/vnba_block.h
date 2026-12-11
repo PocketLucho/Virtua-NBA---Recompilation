@@ -14,6 +14,12 @@ struct BlockInfo
 	u32 size = 0;		// bytes
 	u32 cycles = 0;		// SH-4 cycles charged for the whole block
 	BlockEnd end = BlockEnd::Interrupt;
+	// successors known statically (kNoAddress if none), as the recompiler's decoder records them
+	u32 jump = kNoAddress;	// branch target (or where the block stops: limit, FPSCR / SR write)
+	u32 next = kNoAddress;	// fall-through after a conditional branch or a dynamic end
+	bool hasFpu = false;	// contains FPU instructions (its code depends on FPSCR.PR / SZ)
+
+	static constexpr u32 kNoAddress = 0xFFFFFFFF;
 
 	bool checksInterrupts() const {
 		return end == BlockEnd::StaticInterrupt || end == BlockEnd::DynamicInterrupt;

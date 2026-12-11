@@ -46,22 +46,18 @@ if (-not (Test-Path (Join-Path $tcBin 'x86_64-w64-mingw32-clang++.exe'))) {
 $env:PATH = "$tcBin;$env:PATH"
 
 # 3. Generate C++ from the ROM (runs the game up to its entry point and decodes its code)
-Say "Generando el código C++ a partir de tu ROM..." "Generating C++ code from your ROM..."
+Say "Generando el código C++ a partir de tu ROM (la primera vez arranca la BIOS: unos minutos)..." "Generating C++ code from your ROM (the first time it boots the BIOS: a few minutes)..."
 if (Test-Path $genDir) { Remove-Item -Recurse -Force $genDir }
 New-Item -ItemType Directory -Force -Path $genDir | Out-Null
 $env:VNBA_AOT = '1'
 # relative to the game folder (the executable runs there): avoids problems with non-ASCII paths
 $env:VNBA_GENERATE = 'builder\gen'
-$env:VNBA_AOT_DUMP = 'builder\gen\dump.cpp'
 $env:VNBA_AOT_STATIC = 'builder\vnba_seeds.txt'
-$env:VNBA_AOT_STATIC_PTR = '1'
-$env:VNBA_AOT_STATIC_SZ1 = '1'
 $p = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -Wait
-Remove-Item Env:VNBA_AOT, Env:VNBA_GENERATE, Env:VNBA_AOT_DUMP, Env:VNBA_AOT_STATIC, Env:VNBA_AOT_STATIC_PTR, Env:VNBA_AOT_STATIC_SZ1
+Remove-Item Env:VNBA_AOT, Env:VNBA_GENERATE, Env:VNBA_AOT_STATIC
 if (-not (Test-Path (Join-Path $genDir 'aot_gen_table.cpp'))) {
 	Fail "La generación ha fallado (código $($p.ExitCode)). La primera vez hace falta la BIOS naomi.zip en la carpeta 'data'." "Generation failed (code $($p.ExitCode)). The first time, the NAOMI BIOS naomi.zip is needed in the 'data' folder."
 }
-Remove-Item (Join-Path $genDir 'dump.cpp') -ErrorAction SilentlyContinue
 
 # 4. Compile
 $jobs = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)

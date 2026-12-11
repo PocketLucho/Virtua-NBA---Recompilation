@@ -8,14 +8,7 @@ core/hw/hwreg.h
 core/hw/mem/addrspace.h
 core/hw/sh4/aot/aot_dll_api.h
 core/hw/sh4/aot/aot_dll_shim.cpp
-core/hw/sh4/aot/aot_prelude.h
 core/hw/sh4/aot/aot_runtime.h
-core/hw/sh4/dyna/blockmanager.h
-core/hw/sh4/dyna/decoder.h
-core/hw/sh4/dyna/ngen.h
-core/hw/sh4/dyna/shil.h
-core/hw/sh4/dyna/shil_canonical.h
-core/hw/sh4/dyna/ssa.h
 core/hw/sh4/modules/ccn.h
 core/hw/sh4/modules/dmac.h
 core/hw/sh4/modules/modules.h
@@ -33,3 +26,4 @@ core/log/Log.h
 core/oslib/host_context.h
 core/stdclass.h
 core/types.h
+core/vnba/gen/vnba_gen_prelude.h

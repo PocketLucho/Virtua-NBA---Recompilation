@@ -24,6 +24,25 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-11, noche) — fase 2, hito 6: generador de código propio
+
+- **Generador propio** (`core/vnba/gen/vnba_gen.cpp`): explora el programa igual que antes
+  (semillas, punteros a código, sucesores, variantes SZ=1) con el decodificador propio
+  (`vnba_block`, que ahora da también destino y siguiente dirección de cada bloque) y escribe cada
+  bloque como C++ que llama a la tabla de opcodes: resta de ciclos al principio, cada instrucción
+  con `ctx->pc = A+2`, saltos con hueco de retardo resueltos en línea, `aot_update_intc()` al final
+  de los bloques que comprueban interrupciones. Ya no se usa el dynarec/SHIL de Flycast.
+- Dos detalles para que el resultado sea idéntico: la división fusionada (DIV0 + 32×ROTCL/DIV1)
+  va por funciones propias (`vnba_gen_prelude.h`) que replican div32u/div32s/div32p2, y `rte`
+  conserva el contador de ciclos (el intérprete suma los ciclos de su hueco).
+- 76.064 bloques (los 76.057 de antes + 7 en `0x0C0BD3A0..C0`, alcanzables por el nuevo cálculo de
+  sucesores). Sesión de 12.100 frames con el módulo nuevo: hash de RAM idéntico.
+- El constructor usa ahora el propio programa (`VNBA_GENERATE`): la primera vez arranca la BIOS
+  (unos 50 s), luego segundos. El SDK del constructor ya no lleva cabeceras del dynarec; cada
+  fichero generado compila en ~2 s.
+- **El paquete ya no incluye el ejecutable de Flycast**: `VirtuaNBA-Recompiled.exe` es el programa
+  propio (antes `VirtuaNBA-Native.exe`). Sin juego online ni reasignación de botones por ahora.
+
 ## Novedades (2026-12-11, noche) — fase 2, hito 6: plataforma propia y programa sin DLL
 
 - **Capa de plataforma propia** (`core/vnba/platform/vnba_platform.cpp`): protección de páginas de la

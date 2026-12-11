@@ -26,8 +26,9 @@ The recompiled code is generated on your PC from your own ROM (see below).
 3. Run **`BUILD_GAME.bat`** (once). It
    * downloads the free [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) compiler (180 MB, first time only,
      checked by SHA-256),
-   * runs the game up to its entry point and decodes its whole program into C++ (~76,000 blocks, a few seconds),
-   * compiles it into `vnba_game.dll` (3–15 minutes depending on the CPU),
+   * runs the game up to its entry point and decodes its whole program into C++ (~76,000 blocks; about a
+     minute the first time, when it boots the BIOS, a few seconds afterwards),
+   * compiles it into `vnba_game.dll` (a few minutes depending on the CPU),
    * deletes the generated sources.
 4. Run **`VirtuaNBA-Recompiled.exe`**. Tab / the Settings menu opens the options.
 
@@ -79,14 +80,13 @@ Other targets:
 Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Development log (Spanish):
 [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
-## Phase 2 preview: VirtuaNBA-Native
+## The program
 
-The packages also include `VirtuaNBA-Native` (`.exe` on Windows), the project's own program: window,
-OpenGL presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states,
-cheats and the same menus. The NAOMI board emulation is the project's own (`vnba/runtime`), linked
-into the program; only Flycast's SH-4 opcode table remains (and the builder program,
-`VirtuaNBA-Recompiled`). Needs OpenGL 4.3. It uses the same `libvnba_game` / `vnba_game.dll` built by
-the builder. Not available yet in it: online play, button remapping, Vulkan.
+`VirtuaNBA-Recompiled` is the project's own program (`vnba/native` + `vnba/runtime`): window, OpenGL
+presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states, cheats and
+menus, with the project's own NAOMI board emulation linked in. The builder step uses the same program
+(`VNBA_GENERATE`) and the project's own code generator (`core/vnba/gen`). Of Flycast only the SH-4 opcode
+table remains. Needs OpenGL 4.3. Not available yet: online play, button remapping, Vulkan.
 Keys: arrows, Z X C V (buttons 1-4), Enter (start), 5 (coin), Esc/Tab (menu), F11 (fullscreen).
 Gamepad: A B X Y = buttons 1-4, Back = coin, Guide or Back+Start = menu.
 

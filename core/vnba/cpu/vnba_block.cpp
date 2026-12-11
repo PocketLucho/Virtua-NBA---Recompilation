@@ -46,13 +46,19 @@ struct Decoder
 	Next next = Next::Op;
 	Next afterDelay = Next::End;
 	BlockEnd end = BlockEnd::Interrupt;
+	u32 jump = BlockInfo::kNoAddress;
+	u32 nextAddr = BlockInfo::kNoAddress;
 	u32 ops = 0;
 	u32 cycles = 0;
 	bool hasFpu = false;
 	Sh4Cycles counter;	// ratio 1, as the recompiler's decoder
 
-	void finish(BlockEnd type, bool withDelaySlot) {
+	// the block ends at the instruction at pc (or before it: limit); dst: static target
+	void finish(BlockEnd type, bool withDelaySlot, u32 dst = BlockInfo::kNoAddress) {
 		end = type;
+		jump = dst;
+		if (type != BlockEnd::StaticCall && type != BlockEnd::StaticJump)
+			nextAddr = pc + 2 + (withDelaySlot ? 2 : 0);
 		next = withDelaySlot ? Next::DelaySlot : Next::End;
 		afterDelay = Next::End;
 	}
@@ -167,12 +173,12 @@ struct Decoder
 	void special(u32 op)
 	{
 		auto is = [op](u32 mask, u32 key) { return (op & mask) == key; };
-		if (is(0xFF00, 0x8B00)) finish(BlockEnd::CondFalse, false);					// bf
-		else if (is(0xFF00, 0x8F00)) { ops += 1; finish(BlockEnd::CondFalse, true); }	// bf/s
-		else if (is(0xFF00, 0x8900)) finish(BlockEnd::CondTrue, false);				// bt
-		else if (is(0xFF00, 0x8D00)) { ops += 1; finish(BlockEnd::CondTrue, true); }	// bt/s
-		else if (is(0xF000, 0xA000)) finish(BlockEnd::StaticJump, true);				// bra
-		else if (is(0xF000, 0xB000)) { ops += 1; finish(BlockEnd::StaticCall, true); }	// bsr
+		if (is(0xFF00, 0x8B00)) finish(BlockEnd::CondFalse, false, target8(op));					// bf
+		else if (is(0xFF00, 0x8F00)) { ops += 1; finish(BlockEnd::CondFalse, true, target8(op)); }	// bf/s
+		else if (is(0xFF00, 0x8900)) finish(BlockEnd::CondTrue, false, target8(op));				// bt
+		else if (is(0xFF00, 0x8D00)) { ops += 1; finish(BlockEnd::CondTrue, true, target8(op)); }	// bt/s
+		else if (is(0xF000, 0xA000)) finish(BlockEnd::StaticJump, true, target12(op));				// bra
+		else if (is(0xF000, 0xB000)) { ops += 1; finish(BlockEnd::StaticCall, true, target12(op)); }	// bsr
 		else if (is(0xF0FF, 0x0023)) { ops += 1; finish(BlockEnd::DynamicJump, true); }	// braf
 		else if (is(0xF0FF, 0x402B)) { ops += 1; finish(BlockEnd::DynamicJump, true); }	// jmp
 		else if (is(0xF0FF, 0x0003)) { ops += 2; finish(BlockEnd::DynamicCall, true); }	// bsrf
@@ -183,12 +189,12 @@ struct Decoder
 		else if (is(0xF0FF, 0x400E) || is(0xF0FF, 0x4007)) {						// ldc(.l) ...,SR
 			ops += is(0xF0FF, 0x400E) ? 3 : 5;
 			if (!delaySlot)
-				finish(BlockEnd::StaticInterrupt, false);
+				finish(BlockEnd::StaticInterrupt, false, pc + 2);
 		}
 		else if (is(0xF0FF, 0x406A) || is(0xF0FF, 0x4066)) {						// lds(.l) ...,FPSCR
 			ops += is(0xF0FF, 0x406A) ? 2 : 3;
 			if (!delaySlot)
-				finish(BlockEnd::StaticJump, false);
+				finish(BlockEnd::StaticJump, false, pc + 2);
 		}
 		else if (is(0xF0FF, 0x4003) || is(0xF0FF, 0x401B)) ops += 4;				// stc.l sr,@-Rn ; tas.b
 		else if (op == 0x0009 || op == 0x0000 || is(0xF0FF, 0x0093) || is(0xF0FF, 0x00A3) || is(0xF0FF, 0x00B3))
@@ -198,6 +204,9 @@ struct Decoder
 		else if (is(0xF0FF, 0x4024) || is(0xF0FF, 0x4025)) ops += 1;				// rotcl, rotcr
 		else { ops += 2; finish(BlockEnd::DynamicJump, false); }					// illegal instruction
 	}
+
+	u32 target8(u32 op) const { return pc + (s32)(s8)(op & 0xff) * 2 + 4; }
+	u32 target12(u32 op) const { return pc + (((s32)(op << 20)) >> 20) * 2 + 4; }
 
 	bool run(BlockInfo& out)
 	{
@@ -212,7 +221,7 @@ struct Decoder
 				delaySlot = true;
 			}
 			if ((ops >= kMaxOps || cycles >= kMaxCycles) && !delaySlot) {
-				finish(BlockEnd::StaticJump, false);
+				finish(BlockEnd::StaticJump, false, pc);	// the next block starts here
 				continue;
 			}
 			const u32 op = IReadMem16(pc);
@@ -237,12 +246,15 @@ struct Decoder
 					finish(BlockEnd::DynamicJump, false);
 				}
 				else if (desc->SetFPSCR() && !delaySlot)
-					finish(BlockEnd::StaticJump, false);
+					finish(BlockEnd::StaticJump, false, pc + 2);
 			}
 			pc += 2;
 		}
 		out.size = pc - out.pc;
 		out.end = end;
+		out.jump = jump;
+		out.next = nextAddr;
+		out.hasFpu = hasFpu;
 		const u32 scaled = (u32)std::round(cycles * 200.f / std::max(1.f, (float)config::Sh4Clock));
 		out.cycles = std::max(1u, scaled);
 		(void)opcodes;

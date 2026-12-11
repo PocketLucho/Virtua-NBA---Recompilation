@@ -28,6 +28,7 @@ target_sources(vnba_runtime_objs PRIVATE
 	${CORE}/vnba/front/vnba_options.cpp			# settings
 	${CORE}/vnba/front/vnba_util.cpp			# events, memory regions, clock
 	${CORE}/vnba/platform/vnba_platform.cpp	# page protection, fault handler, threads
+	${CORE}/vnba/gen/vnba_gen.cpp				# builder: the game module's sources
 	${CORE}/vnba/cpu/vnba_sh4_isa.cpp			# SH-4
 	${CORE}/vnba/cpu/vnba_sh4_cpu.cpp
 	${CORE}/vnba/cpu/vnba_sh4_mmr.cpp
