@@ -31,7 +31,11 @@
 #include "hw/sh4/sh4_mem.h"
 #include "hw/sh4/sh4_sched.h"
 #include "hw/naomi/naomi_cart.h"
+#ifdef VNBA_OWN_FRONT
+#include "vnba/front/vnba_front.h"
+#else
 #include "network/ggpo.h"
+#endif
 #include "oslib/oslib.h"
 #include "oslib/storage.h"
 #include "serialize.h"
@@ -43,8 +47,25 @@
 #include <memory>
 #include <vector>
 
+#ifdef VNBA_OWN_FRONT
+// The project's runtime has no other Maple device: the MIE below is the only one, and this module
+// also keeps the device list in save states (Flycast's layout, see mcfg_SerializeDevices).
+MapleInputState mapleInputState[4];	// the frontend's controls at the last poll
+u8 *EEPROM;							// the MIE's EEPROM (for the loader's defaults)
+u8 *naomi_default_eeprom;			// none for Virtua NBA
+// Virtua NBA's controls as Flycast's ROM table described them: two buttons (pass, shoot), the
+// joystick, start, and the coin / test / service switches; no analog axes
+static InputDescriptors vnbaInputs = { {
+	{ NAOMI_BTN0_KEY, "PASS" }, { NAOMI_BTN1_KEY, "SHOOT" },
+	{ NAOMI_UP_KEY, "" }, { NAOMI_DOWN_KEY, "" }, { NAOMI_LEFT_KEY, "" }, { NAOMI_RIGHT_KEY, "" },
+	{ NAOMI_START_KEY, "" },
+	{ NAOMI_COIN_KEY, "" }, { NAOMI_TEST_KEY, "" }, { NAOMI_SERVICE_KEY, "" },
+} };
+InputDescriptors *NaomiGameInputs = &vnbaInputs;
+#else
 // Shared with Flycast's maple_cfg.cpp (device list and save states)
 std::shared_ptr<maple_device> MapleDevices[MAPLE_PORTS][6];
+#endif
 int maple_schid = -1;
 bool maple_ddt_pending_reset;
 std::vector<std::pair<u32, std::vector<u32>>> mapleDmaOut;
@@ -383,7 +404,13 @@ u32 JvsBoard::message(const u8 *in, u32 inLen, u8 *out)
 // ---------------------------------------------------------------------------------------------
 // MIE: Maple <-> JVS bridge with the game EEPROM
 // ---------------------------------------------------------------------------------------------
+#ifdef VNBA_OWN_FRONT
+#define VNBA_MAPLE_OVERRIDE
+class Mie
+#else
+#define VNBA_MAPLE_OVERRIDE override
 class Mie : public maple_device
+#endif
 {
 public:
 	Mie()
@@ -402,17 +429,21 @@ public:
 			memset(eeprom, 0, sizeof(eeprom));
 		EEPROM = eeprom;	// for Flycast's loader (naomi_cart_ConfigureEEPROM)
 	}
-	~Mie() override {
+	~Mie() VNBA_MAPLE_OVERRIDE {
 		if (EEPROM == eeprom)
 			EEPROM = nullptr;
 	}
 
-	MapleDeviceType get_device_type() override { return MDT_NaomiJamma; }
-	u32 RawDma(const u32 *in, u32 inLen, u32 *out) override;
+	MapleDeviceType get_device_type() VNBA_MAPLE_OVERRIDE { return MDT_NaomiJamma; }
+	u32 RawDma(const u32 *in, u32 inLen, u32 *out) VNBA_MAPLE_OVERRIDE;
 
-	void serialize(Serializer& ser) const override
+	void serialize(Serializer& ser) const VNBA_MAPLE_OVERRIDE
 	{
+#ifdef VNBA_OWN_FRONT
+		ser << playerNum;
+#else
 		maple_device::serialize(ser);
+#endif
 		ser << false;	// "crazy" firmware mode (other games' bridge programs)
 		ser << false;	// House of the Dead 2 prototype mode
 		ser << repeatRequest;
@@ -423,11 +454,15 @@ public:
 		for (const JvsBoard& b : boards)
 			b.serialize(ser);
 	}
-	void deserialize(Deserializer& deser) override
+	void deserialize(Deserializer& deser) VNBA_MAPLE_OVERRIDE
 	{
 		if (deser.version() < Deserializer::V35)
 			throw Deserializer::Exception("VNBA: save state too old");
+#ifdef VNBA_OWN_FRONT
+		deser >> playerNum;
+#else
 		maple_device::deserialize(deser);
+#endif
 		deser.skip<bool>();
 		deser.skip<bool>();
 		deser >> repeatRequest;
@@ -465,6 +500,9 @@ private:
 	u8 receiveBuffer[32][258] {};	// per channel: answers waiting to be read
 	u32 receiveLength[32] {};
 	u8 eeprom[128];
+#ifdef VNBA_OWN_FRONT
+	u8 playerNum = 0;	// Flycast's maple_device field, kept in states
+#endif
 };
 
 // firmware being uploaded (not saved, as on Flycast)
@@ -773,10 +811,21 @@ void Mie::jvsCommand(const u8 *in, u32 inLen)
 // ---------------------------------------------------------------------------------------------
 enum { OpStart = 0, OpOccupy = 2, OpReset = 3, OpOccupyCancel = 4, OpNop = 7 };
 
+#ifdef VNBA_OWN_FRONT
+std::shared_ptr<Mie> mie;	// on bus A
+Mie *busDevice(u32 bus) { return bus == 0 ? mie.get() : nullptr; }
+#else
+maple_device *busDevice(u32 bus) { return MapleDevices[bus][5].get(); }
+#endif
+
 void doDma()
 {
 	u32 addr = SB_MDSTAR;
+#ifdef VNBA_OWN_FRONT
+	vnba::front::pollInput(mapleInputState);	// the frontend's input for this poll
+#else
 	ggpo::getInput(mapleInputState);	// the frontend's input for this poll
+#endif
 
 	const bool swap = SB_MMSEL == 0;	// big-endian words
 	u32 bytesOut = 0;
@@ -805,7 +854,7 @@ void doDma()
 				return;
 			}
 			const u32 head = swap ? SWAP32(frame[0]) : frame[0];
-			const std::shared_ptr<maple_device>& dev = MapleDevices[bus][5];
+			auto *dev = busDevice(bus);
 			if (dev != nullptr)
 			{
 				static u32 inBuf[256];
@@ -831,7 +880,7 @@ void doDma()
 			break;
 		}
 		case OpOccupy:	// light gun timing: no light gun
-			if (MapleDevices[bus][5] != nullptr)
+			if (busDevice(bus) != nullptr)
 				bytesIn++;
 			addr += 4;
 			break;
@@ -904,10 +953,12 @@ void writeMdapro(u32, u32 data)
 
 } // namespace
 
+#ifndef VNBA_OWN_FRONT
 std::shared_ptr<maple_device> createMie()
 {
 	return std::make_shared<Mie>();
 }
+#endif
 
 } // namespace vnba::maple
 
@@ -965,3 +1016,77 @@ void maple_Term()
 // Device hot-plugging is a Dreamcast feature; the arcade's devices are fixed
 void maple_ReconnectDevices() {}
 void maple_ReconnectDevice(int, int) {}
+
+#ifdef VNBA_OWN_FRONT
+// ---- device list (Flycast's maple_cfg.cpp layout in save states) ----
+
+void mcfg_CreateDevices()
+{
+	if (mie == nullptr)
+		mie = std::make_shared<Mie>();
+}
+
+// full = false: on loading a state, the MIE stays (its EEPROM comes from the state)
+void mcfg_DestroyDevices(bool full)
+{
+	if (full)
+		mie.reset();
+}
+
+void mcfg_SerializeDevices(Serializer& ser)
+{
+	ser << maple_ddt_pending_reset;
+	ser << SDCKBOccupied;
+	ser << (u32)mapleDmaOut.size();
+	for (const auto& [address, words] : mapleDmaOut) {
+		ser << address;
+		ser << (u32)words.size();
+		ser.serialize(words.data(), words.size());
+	}
+	for (int bus = 0; bus < MAPLE_PORTS; bus++)
+		for (int port = 0; port < 6; port++)
+		{
+			const bool here = bus == 0 && port == 5 && mie != nullptr;
+			ser << (u8)(here ? MDT_NaomiJamma : MDT_None);
+			if (here)
+				mie->serialize(ser);
+		}
+}
+
+void mcfg_DeserializeDevices(Deserializer& deser)
+{
+	if (deser.version() < Deserializer::V47)
+		throw Deserializer::Exception("VNBA: save state too old");
+	deser >> maple_ddt_pending_reset;
+	deser >> SDCKBOccupied;
+	mapleDmaOut.clear();
+	u32 count;
+	deser >> count;
+	for (u32 i = 0; i < count; i++) {
+		u32 address, size;
+		deser >> address;
+		deser >> size;
+		mapleDmaOut.emplace_back(address, std::vector<u32>(size));
+		deser.deserialize(mapleDmaOut.back().second.data(), size);
+	}
+	for (int bus = 0; bus < MAPLE_PORTS; bus++)
+		for (int port = 0; port < 6; port++)
+		{
+			u8 type;
+			deser >> type;
+			if (type == MDT_None)
+				continue;
+			if (type == MDT_SegaController) {		// older state: Flycast's controller on bus B / C
+				deser.skip<u8>();
+				continue;
+			}
+			if (type == MDT_SegaVMU) {				// and its memory card
+				deser.skip(1 + 128 * 1024 + 192 + 48 * 32);
+				continue;
+			}
+			if (type != MDT_NaomiJamma || bus != 0 || port != 5 || mie == nullptr)
+				throw Deserializer::Exception("VNBA: unexpected Maple device in save state");
+			mie->deserialize(deser);
+		}
+}
+#endif

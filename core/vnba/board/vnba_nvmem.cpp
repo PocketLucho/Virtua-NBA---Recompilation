@@ -3,14 +3,13 @@
 //
 //  - BIOS ROM, 0x00000000 (2 MB): filled by the ROM loader (Flycast's for now).
 //  - Battery-backed SRAM, 0x00200000 (32 KB): BIOS settings and the game's bookkeeping /
-//    high scores. Loaded from <save dir>/<game>.nvmem at start (or, if absent, from a default
-//    image bundled for some games), written back by saveFiles() when the game is closed.
+//    high scores. Loaded from <save dir>/<game>.nvmem at start, written back by saveFiles()
+//    when the game is closed.
 // Save states: the SRAM contents (the ROM is not saved), as Flycast.
 #include "types.h"
 #include "hw/flashrom/nvmem.h"
 #include "oslib/oslib.h"
 #include "oslib/storage.h"
-#include "oslib/resources.h"
 #include "stdclass.h"
 #include "serialize.h"
 #include <nowide/cstdio.hpp>
@@ -44,21 +43,15 @@ std::string sramPath()
 bool loadSram()
 {
 	const std::string path = sramPath();
-	if (hostfs::File *f = hostfs::storage().openFile(path, "rb")) {
-		const bool ok = f->read(sram.data(), 1, sram.size()) == sram.size();
-		delete f;
+	if (FILE *f = nowide::fopen(path.c_str(), "rb")) {
+		const bool ok = std::fread(sram.data(), 1, sram.size(), f) == sram.size();
+		std::fclose(f);
 		if (ok) {
 			INFO_LOG(FLASHROM, "VNBA: backup RAM loaded from %s", path.c_str());
 			return true;
 		}
 	}
-	// default contents bundled for some games
-	size_t size = sram.size();
-	std::unique_ptr<u8[]> data = resource::load("flash/" + get_file_basename(settings.content.fileName) + ".nvmem", size);
-	if (data && size == sram.size()) {
-		memcpy(sram.data(), data.get(), size);
-		return true;
-	}
+	// (Flycast bundles default contents for some other games; none for Virtua NBA)
 	INFO_LOG(FLASHROM, "VNBA: no backup RAM file yet, it will be created");
 	return false;
 }

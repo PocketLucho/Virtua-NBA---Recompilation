@@ -174,7 +174,15 @@ extern int aica_schid;
 extern int rtc_schid;
 extern int dma_sched_id;
 }
+#ifdef VNBA_OWN_FRONT
+// the GD-ROM drive's event (a Dreamcast part, absent in the project's runtime): never scheduled
+static void serializeNoEvent(Serializer& ser) { const int tag = 0, start = -1, end = -1; ser << tag; ser << start; ser << end; }
+static void skipNoEvent(Deserializer& deser) { deser.skip(3 * sizeof(int)); }
+#else
 extern int gdrom_schid;
+static void serializeNoEvent(Serializer& ser) { sh4_sched_serialize(ser, gdrom_schid); }
+static void skipNoEvent(Deserializer& deser) { sh4_sched_deserialize(deser, gdrom_schid); }
+#endif
 extern int maple_schid;
 extern int render_end_schid;
 extern int vblank_schid;
@@ -184,7 +192,7 @@ void sh4_sched_serialize(Serializer& ser)
 	ser << base;
 	sh4_sched_serialize(ser, aica::aica_schid);
 	sh4_sched_serialize(ser, aica::rtc_schid);
-	sh4_sched_serialize(ser, gdrom_schid);
+	serializeNoEvent(ser);	// GD-ROM
 	sh4_sched_serialize(ser, maple_schid);
 	sh4_sched_serialize(ser, aica::dma_sched_id);
 	sh4_sched_serialize(ser, render_end_schid);
@@ -198,7 +206,7 @@ void sh4_sched_deserialize(Deserializer& deser)
 	deser >> base;
 	sh4_sched_deserialize(deser, aica::aica_schid);
 	sh4_sched_deserialize(deser, aica::rtc_schid);
-	sh4_sched_deserialize(deser, gdrom_schid);
+	skipNoEvent(deser);		// GD-ROM
 	sh4_sched_deserialize(deser, maple_schid);
 	sh4_sched_deserialize(deser, aica::dma_sched_id);
 	sh4_sched_deserialize(deser, render_end_schid);

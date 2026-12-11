@@ -16,12 +16,16 @@
 #include "hw/holly/holly_intc.h"
 #include "hw/sh4/sh4_interrupts.h"
 #include "hw/aica/aica_if.h"
-#include "hw/gdrom/gdrom_if.h"
 #include "hw/maple/maple_if.h"
+#ifndef VNBA_OWN_FRONT
+#include "hw/gdrom/gdrom_if.h"
 #include "hw/modem/modem.h"
+#endif
 #include "hw/naomi/naomi.h"
 #include "hw/pvr/pvr_sb_regs.h"
+#ifndef VNBA_OWN_FRONT
 #include "hw/bba/bba.h"
+#endif
 #include "emulator.h"
 #include "serialize.h"
 
@@ -282,19 +286,24 @@ void HollyRegisters::init()
 	reset();
 }
 
-// Blocks are initialised in Flycast's order: their SH-4 scheduler slots, saved in states,
-// depend on it. The GD-ROM, modem and network adapter calls are Dreamcast parts kept only for
-// that (milestone 6 removes them).
+// Blocks are initialised in Flycast's order: when two scheduler events fall on the same cycle,
+// the one registered first runs first. The GD-ROM, modem and network adapter are Dreamcast parts:
+// the project's runtime (VNBA_OWN_FRONT) does not have them (their events never fire on a NAOMI,
+// so the others keep their relative order).
 void sb_Init()
 {
 	hollyRegs.init();
 	asic_reg_Init();
+#ifndef VNBA_OWN_FRONT
 	gdrom_reg_Init();
+#endif
 	naomi_reg_Init();
 	pvr_sb_Init();
 	maple_Init();
 	aica::sbInit();
+#ifndef VNBA_OWN_FRONT
 	ModemInit();
+#endif
 }
 
 void sb_Reset(bool hard)
@@ -310,8 +319,10 @@ void sb_Reset(bool hard)
 	}
 	SB_ISTNRM = 0;
 	SB_ISTNRM1 = 0;
+#ifndef VNBA_OWN_FRONT
 	bba_Reset(hard);
 	ModemReset();
+#endif
 	asic_reg_Reset(hard);
 	naomi_reg_Reset(hard);
 	pvr_sb_Reset(hard);
@@ -321,12 +332,16 @@ void sb_Reset(bool hard)
 
 void sb_Term()
 {
+#ifndef VNBA_OWN_FRONT
 	bba_Term();
 	ModemTerm();
+#endif
 	aica::sbTerm();
 	maple_Term();
 	pvr_sb_Term();
+#ifndef VNBA_OWN_FRONT
 	gdrom_reg_Term();
+#endif
 	naomi_reg_Term();
 	asic_reg_Term();
 	hollyRegs.term();

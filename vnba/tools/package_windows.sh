@@ -21,11 +21,10 @@ cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 	-DVNBA_PRODUCT=ON -DUSE_BREAKPAD=OFF -DUSE_LUA=OFF -DUSE_OPENMP=OFF -DUSE_DX9=OFF
 ninja -C "$BUILD"
 
-# ---- Phase 2 preview: the project's own program + the board emulation as a library ----
-CORE="$ROOT/build-win-core"
-cmake -S "$ROOT" -B "$CORE" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-	-DCMAKE_TOOLCHAIN_FILE="$ROOT/vnba/tools/mingw-toolchain.cmake" \
-	-DLIBRETRO=ON -DUSE_VULKAN=OFF -DUSE_DX9=OFF -DUSE_DX11=OFF -DUSE_BREAKPAD=OFF -DUSE_LUA=OFF -DUSE_OPENMP=OFF
+# ---- Phase 2: the project's own program + its runtime (the emulated NAOMI) as a library ----
+CORE="$ROOT/build-win-runtime"
+cmake -S "$ROOT/vnba/runtime" -B "$CORE" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_TOOLCHAIN_FILE="$ROOT/vnba/tools/mingw-toolchain.cmake"
 ninja -C "$CORE"
 NATIVE="$ROOT/build-win-native"
 cmake -S "$ROOT/vnba/native" -B "$NATIVE" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -37,7 +36,7 @@ rm -rf "$PKG"
 mkdir -p "$PKG/builder" "$PKG/roms" "$PKG/data"
 cp "$BUILD/VirtuaNBA-Recompiled.exe" "$PKG/"
 cp "$LLVM_MINGW/x86_64-w64-mingw32/bin/libwinpthread-1.dll" "$PKG/"
-cp "$CORE/flycast_libretro.dll" "$PKG/vnba_core.dll"
+cp "$CORE/vnba_core.dll" "$PKG/vnba_core.dll"
 cp "$NATIVE/VirtuaNBA-Native.exe" "$PKG/"
 cp "$ROOT/vnba/builder/CONSTRUIR_JUEGO.bat" "$ROOT/vnba/builder/BUILD_GAME.bat" "$PKG/"
 cp "$ROOT/vnba/builder/build_game.ps1" "$ROOT/vnba/builder/Makefile" "$ROOT/vnba/builder/vnba_seeds.txt" "$PKG/builder/"

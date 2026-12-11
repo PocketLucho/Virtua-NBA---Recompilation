@@ -1,6 +1,6 @@
 # Estado — Virtua NBA Recomp
 
-Última actualización: 2026-12-09
+Última actualización: 2026-12-11
 
 ## Funciona
 
@@ -23,6 +23,40 @@
     hash de la RAM en tiempo de guest; idéntica a Flycast en 360.000 timeslices.
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
+
+## Novedades (2026-12-11) — fase 2, hito 6: runtime propio (sin la capa de Flycast)
+
+- **`vnba_core` se compila ahora con su propio CMake** (`vnba/runtime/CMakeLists.txt`), con la lista
+  exacta de lo que lleva: el código del proyecto (`core/vnba`) y lo poco de Flycast que queda, cada
+  cosa con el paso del plan que la sustituye. De ~127.000 líneas compiladas en el núcleo anterior a
+  ~16.700 propias + ~7.100 de Flycast + dependencias (zlib, nowide, xxHash, el cargador de OpenGL de
+  libretro). El DLL de Windows pasa de 16,6 MB a 2,6 MB.
+- **Nuevo en `core/vnba/front/`**:
+  - `vnba_libretro.cpp`: punto de entrada libretro (opciones con los mismos nombres de antes, mandos
+    NAOMI, sonido, contexto OpenGL 4.3, estados, RAM para los trucos, registro).
+  - `vnba_emulator.cpp`: ciclo de vida (mismo orden de inicio, así los eventos simultáneos se
+    resuelven igual) y estados con **el mismo formato**: las secciones de piezas de Dreamcast que ya
+    no existen (GD-ROM, módem, imagen de disco, BIOS HLE, logros) se escriben con los bytes que
+    siempre tenían en una NAOMI y se saltan al cargar. Los estados, la instantánea de arranque y las
+    partidas guardadas de versiones anteriores siguen valiendo.
+  - `vnba_loader.cpp`: lector de zip propio (zlib), los cuatro juegos de ROM de Virtua NBA (virnba,
+    virnbao, virnbap, virnbapa; los hijos toman de virnba.zip lo que no traen), la BIOS NAOMI de
+    naomi.zip según la región y los valores iniciales de la EEPROM.
+  - `vnba_options.cpp`, `vnba_util.cpp`: ajustes y utilidades que antes daba Flycast.
+  - El bus Maple propio ya no necesita la lista de dispositivos de Flycast; el área 0 propia ya no
+    pasa por `sb_mem.cpp`.
+- **Fuera del runtime**: la capa libretro de Flycast, emulator.cpp, los demás cartuchos y placas
+  (Atomiswave, System SP, GD-ROM, M1/M4, multiplaca, tarjetas, impresora…), la tabla de juegos, red,
+  GGPO, GD-ROM, módem, BBA, imágenes de disco, BIOS HLE, archivos comprimidos, Lua, logros, trucos de
+  Flycast, mandos de Dreamcast, renderizadores y caché de texturas.
+- **Queda de Flycast** (paso del plan que lo quita): decodificador/SHIL/SSA/emisor/gestor de bloques/
+  JIT (paso 5, generador propio) y la capa de plataforma (protección de páginas, manejador de fallos).
+  El programa constructor (`VirtuaNBA-Recompiled.exe`) sigue siendo la build de Flycast hasta el paso 5.
+- **Validación** (frente a la versión anterior): RAM idéntica en la sesión de 12.100 fotogramas, el
+  arranque con BIOS real (3.000) y el primer arranque sin datos (mismos ficheros EEPROM/SRAM escritos);
+  sonido idéntico byte a byte (1.500 fotogramas); capturas idénticas (14); guardar/cargar exacto; un
+  estado guardado por el núcleo anterior es byte a byte el del nuevo (salvo un puntero del host que ya
+  variaba entre ejecuciones) y se carga igual; modo de render en hilo aparte probado.
 
 ## Novedades (2026-12-09) — fase 2, hito 6 (quitar Flycast): CPU y vídeo propios
 

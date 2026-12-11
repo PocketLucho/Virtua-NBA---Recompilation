@@ -27,6 +27,9 @@
 #include "vnba_x76f100.h"
 #include "hw/naomi/naomi.h"
 #include "hw/naomi/naomi_cart.h"
+#ifdef VNBA_OWN_FRONT
+#include "vnba/front/vnba_loader.h"
+#endif
 #include "hw/naomi/naomi_regs.h"
 #include "hw/holly/sb.h"
 #include "hw/holly/holly_intc.h"
@@ -39,6 +42,16 @@
 
 namespace vnba::naomi {
 namespace {
+
+// a game is loaded
+bool haveCartridge()
+{
+#ifdef VNBA_OWN_FRONT
+	return vnba::loader::rom() != nullptr;
+#else
+	return CurrentCartridge != nullptr;
+#endif
+}
 
 X76F100 mainBoardId;	// on the main board
 X76F100 romBoardId;		// on the ROM board
@@ -64,6 +77,15 @@ struct RomBoard
 		memset(cryptRam, 0, sizeof(cryptRam));
 	}
 
+#ifdef VNBA_OWN_FRONT
+	// the image loaded by the project's loader (core/vnba/front/vnba_loader.cpp)
+	bool bind()
+	{
+		rom = vnba::loader::rom();
+		romSize = rom != nullptr ? vnba::loader::romSize() : 0;
+		return rom != nullptr;
+	}
+#else
 	// the image loaded by Flycast's loader for the current game
 	bool bind()
 	{
@@ -79,6 +101,7 @@ struct RomBoard
 		}
 		return rom != nullptr;
 	}
+#endif
 
 	bool flatMode() const { return (pioOffset & 0x20000000) != 0; }
 
@@ -183,7 +206,7 @@ void writeGdst(u32, u32 data)
 		INFO_LOG(NAOMI, "VNBA: cartridge DMA started while disabled");
 		return;
 	}
-	if (CurrentCartridge == nullptr) {
+	if (!haveCartridge()) {
 		SB_GDSTARD = SB_GDSTAR + SB_GDLEN;
 		SB_GDLEND = SB_GDLEN;
 		asic_RaiseInterrupt(holly_GDROM_DMA);
@@ -283,7 +306,7 @@ const u8 *getGameSerialId()
 
 u32 ReadMem_naomi(u32 address, u32 size)
 {
-	if (CurrentCartridge == nullptr)
+	if (!haveCartridge())
 		return 0xffff;
 	switch (address)
 	{
@@ -337,7 +360,7 @@ u32 ReadMem_naomi(u32 address, u32 size)
 
 void WriteMem_naomi(u32 address, u32 data, u32 size)
 {
-	if (CurrentCartridge == nullptr)
+	if (!haveCartridge())
 		return;
 	switch (address)
 	{
@@ -440,9 +463,11 @@ void naomi_reg_Reset(bool hard)
 	sh4_sched_request(dmaSched, -1);
 	if (hard)
 	{
+#ifndef VNBA_OWN_FRONT
 		naomi_cart_Close();	// Flycast's loader: frees the ROM, a new game is loaded next
-		board.reset();
 		board.owner = nullptr;
+#endif
+		board.reset();
 		commCtrl = 0xC000;
 		printerStatus = 0xf;
 		mainBoardId.reset();

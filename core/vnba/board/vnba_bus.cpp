@@ -101,3 +101,45 @@ void vnba_bus_register(addrspace::handler& area0, addrspace::handler& mirror)
 	mirror = addrspace::registerHandler(readArea0<u8, true>, readArea0<u16, true>, readArea0<u32, true>,
 			writeArea0<u8, true>, writeArea0<u16, true>, writeArea0<u32, true>);
 }
+
+#ifdef VNBA_OWN_FRONT
+// The project's runtime: area 0 is always the NAOMI's (replaces Flycast's hw/holly/sb_mem.cpp,
+// which dispatches area 0 for every platform).
+static addrspace::handler area0Handler;
+static addrspace::handler area0MirrorHandler;
+
+void map_area0_init()
+{
+	vnba_bus_register(area0Handler, area0MirrorHandler);
+}
+
+// 0x00-0x01 of each 64 MB area: BIOS, backup RAM, registers; 0x02-0x03: the mirror
+void map_area0(u32 base)
+{
+	addrspace::mapHandler(area0Handler, 0x00 | base, 0x01 | base);
+	addrspace::mapHandler(area0MirrorHandler, 0x02 | base, 0x03 | base);
+}
+
+void sh4_area0_Init()
+{
+	sb_Init();
+	nvmem::init();
+}
+
+void sh4_area0_Reset(bool hard)
+{
+	if (hard) {
+		nvmem::term();
+		nvmem::init();
+	}
+	else
+		nvmem::reset();
+	sb_Reset(hard);
+}
+
+void sh4_area0_Term()
+{
+	nvmem::term();
+	sb_Term();
+}
+#endif

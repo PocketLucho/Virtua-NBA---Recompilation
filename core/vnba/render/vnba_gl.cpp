@@ -29,7 +29,12 @@
 #include "hw/pvr/ta_ctx.h"
 #include "hw/pvr/pvr_regs.h"
 #include "rend/texconv.h"	// TextureType
-#include "wsi/gl_context.h"
+#include <libretro.h>
+#include <glsm/glsm.h>
+#include <glsm/glsmsym.h>
+#ifndef GL_MAJOR_VERSION
+#define GL_MAJOR_VERSION 0x821B
+#endif
 #include <glsym/glsym.h>	// glClipControl (resolved by libretro-common with the other entry points)
 #include "cfg/option.h"
 #include "vnba_ta.h"
