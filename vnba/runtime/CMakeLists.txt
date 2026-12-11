@@ -1,8 +1,8 @@
 # VIRTUA NBA - RECOMP: the project's runtime (phase 2, milestone 6).
 #
 # A separate build of the emulated NAOMI as a libretro core (vnba_core), listing exactly what it
-# is made of: the project's own code (core/vnba) plus the parts of Flycast still used, each with
-# the step of the plan that replaces it. Flycast's own build (the top-level CMakeLists.txt) stays
+# is made of: the project's own code (core/vnba) plus what is still Flycast's (its SH-4 opcode
+# table, until the own block generator; and its headers). Flycast's own build (the top-level CMakeLists.txt) stays
 # for the comparisons (all VNBA_OWN_* off) and for the builder program until those steps.
 #
 #   cmake -S vnba/runtime -B build-runtime -DCMAKE_BUILD_TYPE=Release && cmake --build build-runtime
@@ -16,16 +16,18 @@ get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(CORE "${ROOT}/core")
 set(DEPS "${CORE}/deps")
 
-add_library(vnba_core SHARED)
-set_target_properties(vnba_core PROPERTIES PREFIX "" OUTPUT_NAME "vnba_core")
+# the sources once; vnba_core: shared library (libretro core, test host), vnba_runtime: static
+# library linked into the project's program (vnba/native)
+add_library(vnba_runtime_objs OBJECT)
 
-target_sources(vnba_core PRIVATE
+target_sources(vnba_runtime_objs PRIVATE
 	# ---- the project's own code ----
 	${CORE}/vnba/front/vnba_libretro.cpp		# entry point, controls, sound, options, paths
 	${CORE}/vnba/front/vnba_emulator.cpp		# lifecycle, save states
 	${CORE}/vnba/front/vnba_loader.cpp			# ROM sets, BIOS, EEPROM defaults
 	${CORE}/vnba/front/vnba_options.cpp			# settings
 	${CORE}/vnba/front/vnba_util.cpp			# events, memory regions, clock
+	${CORE}/vnba/platform/vnba_platform.cpp	# page protection, fault handler, threads
 	${CORE}/vnba/cpu/vnba_sh4_isa.cpp			# SH-4
 	${CORE}/vnba/cpu/vnba_sh4_cpu.cpp
 	${CORE}/vnba/cpu/vnba_sh4_mmr.cpp
@@ -61,21 +63,12 @@ target_sources(vnba_core PRIVATE
 	${CORE}/hw/sh4/aot/aot_boot.cpp				# recompiled game module: loading, running
 	${CORE}/hw/sh4/aot/aot_executor.cpp
 	${CORE}/hw/sh4/aot/aot_module.cpp
-	${CORE}/hw/sh4/aot/aot_static.cpp
 	${CORE}/hw/sh4/aot/aot_table_stub.cpp
 
 	# ---- Flycast, until the step that replaces it ----
-	# step 5 (own block generator): decoder, SHIL, SSA, C++ emitter, block manager (also the
-	# page write protection of the AOT executor, until the platform step), JIT
-	${CORE}/hw/sh4/dyna/aot_emit.cpp
-	${CORE}/hw/sh4/dyna/blockmanager.cpp
-	${CORE}/hw/sh4/dyna/decoder.cpp
-	${CORE}/hw/sh4/dyna/driver.cpp
-	${CORE}/hw/sh4/dyna/shil.cpp
-	${CORE}/hw/sh4/dyna/ssa.cpp
+	# SH-4 opcode table (decode information for the interpreter and the block analysis): the
+	# own block generator (last step) replaces it
 	${CORE}/hw/sh4/sh4_opcode_list.cpp
-	# platform step: RAM write watch for network rollback, used by the fault handlers
-	${CORE}/hw/mem/mem_watch.cpp
 	# libretro's OpenGL loader
 	${DEPS}/libretro-common/glsm/glsm.c
 	${DEPS}/libretro-common/glsym/glsym_gl.c
@@ -84,19 +77,7 @@ target_sources(vnba_core PRIVATE
 	${DEPS}/xxHash/xxhash.c
 )
 
-# platform layer (page protection, fault handler): the next step replaces it
-if(WIN32)
-	target_sources(vnba_core PRIVATE ${CORE}/windows/fault_handler.cpp ${CORE}/windows/unwind_info.cpp
-		${CORE}/windows/win_vmem.cpp)
-else()
-	target_sources(vnba_core PRIVATE ${CORE}/linux/common.cpp ${CORE}/linux/context.cpp
-		${CORE}/linux/posix_vmem.cpp ${CORE}/linux/unwind_info.cpp)
-endif()
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
-	target_sources(vnba_core PRIVATE ${CORE}/rec-x64/rec_x64.cpp)
-endif()
-
-target_include_directories(vnba_core PRIVATE
+target_include_directories(vnba_runtime_objs PRIVATE
 	${CORE} ${DEPS} ${ROOT}/shell/libretro
 	${DEPS}/libretro-common/include
 	${DEPS}/xxHash
@@ -104,30 +85,37 @@ target_include_directories(vnba_core PRIVATE
 	${DEPS}/xbyak
 	${DEPS}/glm
 	${DEPS}/stb)
-target_compile_definitions(vnba_core PRIVATE
+target_compile_definitions(vnba_runtime_objs PRIVATE
 	LIBRETRO HAVE_OPENGL HAVE_OIT USE_OPENGL NDEBUG
 	VNBA_OWN_BOARD VNBA_OWN_MAPLE VNBA_OWN_NAOMI VNBA_OWN_RENDERER VNBA_OWN_FRONT
+	TARGET_NO_REC	# no JIT: the game runs from its recompiled module, the rest is interpreted
 	XXH_INLINE_ALL)
 if(MSVC)
-	target_compile_options(vnba_core PRIVATE /O2)
+	target_compile_options(vnba_runtime_objs PRIVATE /O2)
 else()
-	target_compile_options(vnba_core PRIVATE -fno-strict-aliasing $<$<CONFIG:Release>:-O3>)
+	target_compile_options(vnba_runtime_objs PRIVATE -fno-strict-aliasing $<$<CONFIG:Release>:-O3>)
 endif()
 
 # zlib (zip archives) and nowide (UTF-8 file names on Windows)
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DEPS}/libchdr/deps/zlib-1.3.1 zlib EXCLUDE_FROM_ALL)
 set_target_properties(zlibstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(vnba_core PRIVATE ${DEPS}/libchdr/deps/zlib-1.3.1 ${CMAKE_CURRENT_BINARY_DIR}/zlib)
+target_include_directories(vnba_runtime_objs PRIVATE ${DEPS}/libchdr/deps/zlib-1.3.1 ${CMAKE_CURRENT_BINARY_DIR}/zlib)
 add_subdirectory(${DEPS}/nowide nowide EXCLUDE_FROM_ALL)
+target_link_libraries(vnba_runtime_objs PRIVATE zlibstatic nowide::nowide)	# their headers and definitions
+
+add_library(vnba_core SHARED $<TARGET_OBJECTS:vnba_runtime_objs>)
+set_target_properties(vnba_core PROPERTIES PREFIX "" OUTPUT_NAME "vnba_core")
+add_library(vnba_runtime STATIC $<TARGET_OBJECTS:vnba_runtime_objs>)
 target_link_libraries(vnba_core PRIVATE zlibstatic nowide::nowide)
+target_link_libraries(vnba_runtime PUBLIC zlibstatic nowide::nowide)
 
 if(WIN32)
-	target_link_libraries(vnba_core PRIVATE winmm ws2_32)
 	target_link_options(vnba_core PRIVATE -static)
 else()
 	find_package(Threads REQUIRED)
 	target_link_libraries(vnba_core PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+	target_link_libraries(vnba_runtime PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 	if(NOT APPLE)
 		target_link_options(vnba_core PRIVATE -Wl,--no-undefined
 			"-Wl,--version-script,${ROOT}/shell/libretro/link.T")

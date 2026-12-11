@@ -30,11 +30,15 @@
 #include <cstring>
 #include <string>
 #include "hw/sh4/sh4_opcode_list.h"
+#ifndef VNBA_OWN_FRONT
 #include "hw/sh4/dyna/blockmanager.h"
+#endif
 #include "vnba/cpu/vnba_block.h"
 
 int UpdateSystem_INTC();
+#ifndef VNBA_OWN_FRONT
 void aot_dump_block(RuntimeBlockInfo *block);
+#endif
 void bm_LockPage(u32 addr, u32 size);
 void bm_UnlockPage(u32 addr, u32 size);
 extern bool (*aot_ram_write_hook)(u32 addr);
@@ -609,12 +613,14 @@ private:
 				// whole machine state replaced: drop all block/page state
 				resetAotState();
 				aot_bios_read_watch = true;	// warn about BIOS reads outside the saved windows
+#ifndef VNBA_OWN_FRONT	// (generating the game code is the builder's job)
 				if (getenv("VNBA_AOT_STATIC") != nullptr)
 				{
 					// offline coverage generation: the program is in RAM now
 					void aot_run_generation();
 					aot_run_generation();
 				}
+#endif
 			}
 			bootPending = aot_boot_pending();
 		}
@@ -695,6 +701,7 @@ private:
 		{
 			// VNBA_AOT_DUMP (builder): the recompiler's decoder, which also emits C++ for the block;
 			// otherwise the project's own block analysis (core/vnba/cpu/vnba_block.cpp)
+#ifndef VNBA_OWN_FRONT
 			static const bool dump = getenv("VNBA_AOT_DUMP") != nullptr;
 			static const bool verifyBlocks = getenv("VNBA_BLOCK_VERIFY") != nullptr;
 			if (dump || verifyBlocks)
@@ -725,6 +732,7 @@ private:
 				}
 			}
 			else
+#endif	// (the project's runtime has no decoder: generating code is the builder's job)
 			{
 				vnba::sh4::BlockInfo info;
 				if (!vnba::sh4::analyzeBlock(pc, ctx->fpscr, info) || info.size == 0)

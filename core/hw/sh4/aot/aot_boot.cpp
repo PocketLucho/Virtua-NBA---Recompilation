@@ -390,6 +390,9 @@ bool aot_dynarec_boot_watch;
 bool aot_generate_with_dynarec()
 {
 	static const bool v = [] {
+#ifdef VNBA_OWN_FRONT
+		return false;	// the builder program generates the game code
+#endif
 		if (getenv("VNBA_GENERATE") == nullptr || getenv("VNBA_AOT_STATIC") == nullptr || getenv("VNBA_BIOS_BOOT") != nullptr)
 			return false;
 		std::string file;
@@ -414,7 +417,9 @@ void aot_dynarec_entry_hook(u32 pc)
 	Sh4cntx.pc = pc;
 	if (!aot_boot_hook(pc))
 		return;
+#ifndef VNBA_OWN_FRONT	// (the project's runtime has no dynarec)
 	NOTICE_LOG(BOOT, "VNBA: BIOS boot done on the dynarec, generating the game code");
 	void aot_run_generation();
 	aot_run_generation();
+#endif
 }

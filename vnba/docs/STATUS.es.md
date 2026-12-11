@@ -24,6 +24,21 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-11, noche) — fase 2, hito 6: plataforma propia y programa sin DLL
+
+- **Capa de plataforma propia** (`core/vnba/platform/vnba_platform.cpp`): protección de páginas de la
+  RAM (mprotect / VirtualProtect) y manejador de fallos (señal SIGSEGV / manejador vectorizado de
+  Windows) para el código que el juego sobrescribe; nombres de hilo. Sustituye core/linux, core/windows
+  y mem_watch de Flycast.
+- **El runtime ya no lleva JIT ni el decodificador de Flycast**: el juego corre desde su módulo
+  recompilado y el resto (BIOS, código no cubierto) con el intérprete propio. Generar el código del
+  juego es cosa del constructor. De Flycast en el runtime solo queda `sh4_opcode_list.cpp` (tabla de
+  instrucciones, que el generador propio sustituirá). `vnba_core.so` pasa de 13 MB a 1,4 MB.
+- **VirtuaNBA-Native lleva el runtime dentro** (`VNBA_STATIC_RUNTIME`, por defecto): ya no hay
+  `vnba_core.dll` en el paquete. El runtime se compila también como `vnba_core` para el host de pruebas.
+- **Validación**: sesión 12.100 y BIOS 3.000 idénticas, guardar/cargar exacto; el programa propio
+  arranca y juega (probado en Linux con Xvfb).
+
 ## Novedades (2026-12-11) — fase 2, hito 6: runtime propio (sin la capa de Flycast)
 
 - **`vnba_core` se compila ahora con su propio CMake** (`vnba/runtime/CMakeLists.txt`), con la lista

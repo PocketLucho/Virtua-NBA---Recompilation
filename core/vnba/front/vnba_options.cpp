@@ -45,13 +45,4 @@ IntOption Sh4Clock("", 200);
 // Dreamcast parts some remaining code still calls
 void DYNACALL reios_trap(Sh4Context *, u32) {}		// HLE BIOS trap opcode: no HLE BIOS
 void libCore_CDDA_Sector(s16 *sector) { memset(sector, 0, 2352); }	// CD audio: no drive
-bool VramLockedWrite(u8 *) { return false; }		// Flycast's texture cache: not used
 
-[[noreturn]] void os_DebugBreak()
-{
-	abort();
-}
-
-#ifdef _WIN32
-void os_SetThreadName(const char *) {}	// (Linux: the platform layer names threads)
-#endif

@@ -3,11 +3,10 @@
 // Owns everything the player touches: window, OpenGL presentation (aspect, widescreen, FXAA),
 // audio, keyboard and gamepad, configuration file, save states, cheats and the menus (shared
 // with the current program, see core/ui/vnba/vnba_menu.h). The emulation of the NAOMI board is
-// still Flycast's, loaded as a library through the libretro interface ("vnba_core"); the next
-// milestones replace it piece by piece behind this same boundary.
+// the project's runtime (vnba/runtime), linked into the program and driven through the libretro
+// interface (or, built with VNBA_STATIC_RUNTIME off, loaded as a library: vnba_core).
 //
 // Layout next to the program:
-//   vnba_core.so / vnba_core.dll   board emulation (Flycast, libretro build)
 //   libvnba_game.so / vnba_game.dll  game code recompiled from YOUR ROM by the builder
 //   roms/virnba.zip  data/naomi.zip  data/vnba_boot_*.state  data/saves/  data/states/  vnba.ini
 #include <SDL.h>
@@ -81,6 +80,9 @@ static const char *kRegionOpt[] = { "Japan", "USA", "Europe", "Default" };	// NA
 static const int kLatency[] = { 32, 48, 64, 96, 128 };	// ms of queued audio
 
 // ============================================================ core (libretro)
+#ifdef VNBA_STATIC_RUNTIME
+extern "C" size_t retro_vnba_block_count();
+#endif
 struct Core
 {
 	void *lib = nullptr;
@@ -113,6 +115,19 @@ struct Core
 		return dlsym(lib, n);
 #endif
 	}
+#ifdef VNBA_STATIC_RUNTIME
+	// the runtime is part of the program
+	bool load(const std::string&)
+	{
+#define SET(name) name = &::name;
+		SET(retro_set_environment) SET(retro_set_video_refresh) SET(retro_set_audio_sample) SET(retro_set_audio_sample_batch)
+		SET(retro_set_input_poll) SET(retro_set_input_state) SET(retro_init) SET(retro_deinit) SET(retro_load_game)
+		SET(retro_unload_game) SET(retro_run) SET(retro_reset) SET(retro_get_system_av_info) SET(retro_serialize_size)
+		SET(retro_serialize) SET(retro_unserialize) SET(retro_get_memory_data) SET(retro_get_memory_size) SET(retro_vnba_block_count)
+#undef SET
+		return true;
+	}
+#else
 	bool load(const std::string& file)
 	{
 #ifdef _WIN32
@@ -129,6 +144,7 @@ struct Core
 #undef GET
 		return true;
 	}
+#endif
 } core;
 
 static bool optionsChanged;

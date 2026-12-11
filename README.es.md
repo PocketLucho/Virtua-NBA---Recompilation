@@ -66,9 +66,10 @@ Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
 Los paquetes incluyen también `VirtuaNBA-Native` (`.exe` en Windows), el programa propio del proyecto:
 ventana, imagen OpenGL (16:9, FXAA), sonido, teclado/mando, archivo de ajustes (`vnba.ini`), estados
-guardados, trucos y los mismos menús. La emulación de la placa NAOMI sigue siendo la de Flycast, cargada
-como biblioteca (`vnba_core`), y se irá sustituyendo por partes. Usa el mismo `libvnba_game` /
-`vnba_game.dll` que genera el constructor. Aún no tiene: juego online, reasignar botones, DirectX/Vulkan.
+guardados, trucos y los mismos menús. La emulación de la placa NAOMI es la propia del proyecto
+(`vnba/runtime`), dentro del programa; de Flycast solo queda su tabla de instrucciones SH-4 (y el
+programa constructor, `VirtuaNBA-Recompiled`). Necesita OpenGL 4.3. Usa el mismo `libvnba_game` /
+`vnba_game.dll` que genera el constructor. Aún no tiene: juego online, reasignar botones, Vulkan.
 Teclas: flechas, Z X C V (botones 1-4), Intro (start), 5 (moneda), Esc/Tab (menú), F11 (pantalla completa).
 Mando: A B X Y = botones 1-4, Back = moneda, Guide o Back+Start = menú.
 

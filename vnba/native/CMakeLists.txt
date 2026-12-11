@@ -18,6 +18,15 @@ else()
 endif()
 
 add_executable(VirtuaNBA-Native WIN32 main.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
+
+# The emulated NAOMI (vnba/runtime) linked into the program (phase 2, milestone 6). OFF: loaded at
+# run time as a libretro core (vnba_core.so / .dll), as before.
+option(VNBA_STATIC_RUNTIME "Link the runtime into the program" ON)
+if(VNBA_STATIC_RUNTIME)
+	add_subdirectory(${ROOT}/vnba/runtime ${CMAKE_BINARY_DIR}/runtime EXCLUDE_FROM_ALL)
+	target_link_libraries(VirtuaNBA-Native PRIVATE vnba_runtime)
+	target_compile_definitions(VirtuaNBA-Native PRIVATE VNBA_STATIC_RUNTIME)
+endif()
 target_include_directories(VirtuaNBA-Native PRIVATE ${ROOT}/core ${ROOT}/core/ui/vnba ${ROOT}/core/deps/libretro-common/include)
 target_link_libraries(VirtuaNBA-Native PRIVATE ${SDL_LIBS} ${CMAKE_DL_LIBS})
 if(WIN32)

@@ -83,9 +83,10 @@ Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Devel
 
 The packages also include `VirtuaNBA-Native` (`.exe` on Windows), the project's own program: window,
 OpenGL presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states,
-cheats and the same menus. The NAOMI board emulation is still Flycast's, loaded as a library
-(`vnba_core`), and will be replaced piece by piece. It uses the same `libvnba_game` / `vnba_game.dll`
-built by the builder. Not available yet in it: online play, button remapping, DirectX/Vulkan.
+cheats and the same menus. The NAOMI board emulation is the project's own (`vnba/runtime`), linked
+into the program; only Flycast's SH-4 opcode table remains (and the builder program,
+`VirtuaNBA-Recompiled`). Needs OpenGL 4.3. It uses the same `libvnba_game` / `vnba_game.dll` built by
+the builder. Not available yet in it: online play, button remapping, Vulkan.
 Keys: arrows, Z X C V (buttons 1-4), Enter (start), 5 (coin), Esc/Tab (menu), F11 (fullscreen).
 Gamepad: A B X Y = buttons 1-4, Back = coin, Guide or Back+Start = menu.
 
