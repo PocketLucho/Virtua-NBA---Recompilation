@@ -1,6 +1,6 @@
 // VIRTUA NBA - RECOMP: the project's own program (phase 2, milestone 1).
 //
-// Owns everything the player touches: window, OpenGL presentation (aspect, widescreen, FXAA),
+// Owns everything the player touches: window, OpenGL or Vulkan presentation (aspect, widescreen, FXAA),
 // audio, keyboard and gamepad, configuration file, save states, cheats and the menus (shared
 // with the current program, see core/ui/vnba/vnba_menu.h). The emulation of the NAOMI board is
 // the project's runtime (vnba/runtime), linked into the program and driven through the libretro
@@ -10,8 +10,10 @@
 //   libvnba_game.so / vnba_game.dll  game code recompiled from YOUR ROM by the builder
 //   roms/virnba.zip  data/naomi.zip  data/vnba_boot_*.state  data/saves/  data/states/  vnba.ini
 #include <SDL.h>
+#include <SDL_vulkan.h>
 #include "libretro.h"
 #include "ui/vnba/vnba_menu.h"
+#include "vk_present.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -149,6 +151,7 @@ struct Core
 
 static bool optionsChanged;
 static retro_hw_render_callback hw {};
+static bool useVk;	// graphics option "Vulkan" (vk_present.cpp), OpenGL otherwise
 static bool gameLoaded, running;	// running = the game has been started from the launcher
 static std::string romPath;
 
@@ -217,28 +220,29 @@ void main() {
 	uv = mix(src.xy, src.zw, t);
 })";
 static const char *kFSCopy = R"(#version 330 core
-uniform sampler2D tex; in vec2 uv; out vec4 color;
-void main() { color = texture(tex, uv); })";
+uniform sampler2D tex; uniform vec2 uvMax; in vec2 uv; out vec4 color;
+void main() { color = texture(tex, min(uv, uvMax)); })";
 // FXAA 3.11 (quality preset ~12), as in the current program's final blit
 static const char *kFSFxaa = R"(#version 330 core
-uniform sampler2D tex; uniform vec2 texel; in vec2 uv; out vec4 color;
+uniform sampler2D tex; uniform vec2 texel; uniform vec2 uvMax; in vec2 uv; out vec4 color;
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-	vec3 rgbM = texture(tex, uv).rgb;
+	vec2 uvc = min(uv, uvMax);	// the picture is smaller than its buffer: stay inside it
+	vec3 rgbM = texture(tex, uvc).rgb;
 	float lM = lum(rgbM);
-	float lN = lum(textureOffset(tex, uv, ivec2(0, 1)).rgb), lS = lum(textureOffset(tex, uv, ivec2(0, -1)).rgb);
-	float lE = lum(textureOffset(tex, uv, ivec2(1, 0)).rgb), lW = lum(textureOffset(tex, uv, ivec2(-1, 0)).rgb);
+	float lN = lum(textureOffset(tex, uvc, ivec2(0, 1)).rgb), lS = lum(textureOffset(tex, uvc, ivec2(0, -1)).rgb);
+	float lE = lum(textureOffset(tex, uvc, ivec2(1, 0)).rgb), lW = lum(textureOffset(tex, uvc, ivec2(-1, 0)).rgb);
 	float lMin = min(lM, min(min(lN, lS), min(lE, lW))), lMax = max(lM, max(max(lN, lS), max(lE, lW)));
 	float range = lMax - lMin;
 	if (range < max(0.0312, lMax * 0.125)) { color = vec4(rgbM, 1.0); return; }
-	float lNW = lum(textureOffset(tex, uv, ivec2(-1, 1)).rgb), lNE = lum(textureOffset(tex, uv, ivec2(1, 1)).rgb);
-	float lSW = lum(textureOffset(tex, uv, ivec2(-1, -1)).rgb), lSE = lum(textureOffset(tex, uv, ivec2(1, -1)).rgb);
+	float lNW = lum(textureOffset(tex, uvc, ivec2(-1, 1)).rgb), lNE = lum(textureOffset(tex, uvc, ivec2(1, 1)).rgb);
+	float lSW = lum(textureOffset(tex, uvc, ivec2(-1, -1)).rgb), lSE = lum(textureOffset(tex, uvc, ivec2(1, -1)).rgb);
 	vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
 	float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
 	float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
 	dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * texel;
-	vec3 a = 0.5 * (texture(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
-	vec3 b = a * 0.5 + 0.25 * (texture(tex, uv - dir * 0.5).rgb + texture(tex, uv + dir * 0.5).rgb);
+	vec3 a = 0.5 * (texture(tex, uvc + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uvc + dir * (2.0 / 3.0 - 0.5)).rgb);
+	vec3 b = a * 0.5 + 0.25 * (texture(tex, uvc - dir * 0.5).rgb + texture(tex, uvc + dir * 0.5).rgb);
 	float lB = lum(b);
 	color = vec4((lB < lMin || lB > lMax) ? a : b, 1.0);
 })";
@@ -371,7 +375,7 @@ static std::map<std::string, std::string> coreOptions()
 	o["reicast_alpha_sorting"] = "per-pixel (accurate)";
 	o["reicast_oit_layers"] = "64";
 	o["reicast_region"] = kRegionOpt[std::clamp(cfg.geti("region", 1), 0, 3)];
-	o["reicast_threaded_rendering"] = "enabled";
+	o["reicast_threaded_rendering"] = getenv("VNBA_SYNC_RENDER") ? "disabled" : "enabled";	// tests: deterministic frames
 	o["reicast_anisotropic_filtering"] = "4";
 	o["reicast_enable_rttb"] = "disabled";
 	o["reicast_enable_dsp"] = cfg.getb("dsp", true) ? "enabled" : "disabled";	// the sound chip's effects
@@ -384,7 +388,7 @@ static bool envCb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: *(const char **)data = dataDir.c_str(); return true;
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *(const char **)data = saveDir.c_str(); return true;
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: return true;
-	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *(unsigned *)data = RETRO_HW_CONTEXT_OPENGL_CORE; return true;
+	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *(unsigned *)data = useVk ? RETRO_HW_CONTEXT_VULKAN : RETRO_HW_CONTEXT_OPENGL_CORE; return true;
 	case RETRO_ENVIRONMENT_SET_HW_RENDER: {
 		auto *h = (retro_hw_render_callback *)data;
 		if (h->context_type != RETRO_HW_CONTEXT_OPENGL_CORE && h->context_type != RETRO_HW_CONTEXT_OPENGL) return false;
@@ -405,7 +409,7 @@ static bool envCb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_SET_GEOMETRY: return true;
 	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
 		auto *av = (retro_system_av_info *)data;
-		ensureFbo(av->geometry.max_width, av->geometry.max_height);
+		if (!useVk) ensureFbo(av->geometry.max_width, av->geometry.max_height);
 		return true; }
 	case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: *(unsigned *)data = 0; return true;
 	case RETRO_ENVIRONMENT_GET_LANGUAGE: *(unsigned *)data = RETRO_LANGUAGE_ENGLISH; return true;
@@ -517,7 +521,7 @@ public:
 		return l.rfind("es", 0) != 0;
 	}
 	// one renderer (the project's own, always sorting per pixel): no API or sorting choice
-	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS && row != VR_API && row != VR_SORT; }
+	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS && row != VR_SORT; }
 	int cheatCount() override { return (int)std::size(kCheats); }
 	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
 	std::string value(VnbaRow row) override
@@ -535,7 +539,7 @@ public:
 			float k = kScales[std::clamp(cfg.geti("res", 2), 0, 7)];
 			snprintf(v, sizeof(v), "%gx  ·  %dx%d", k, (int)((cfg.getb("widescreen", true) ? 854 : 640) * k), (int)(480 * k));
 			break; }
-		case VR_API: snprintf(v, sizeof(v), "%s", cfg.gets("renderer", "own") == "own" ? T("Propio", "Own").c_str() : "Flycast"); break;
+		case VR_API: snprintf(v, sizeof(v), "%s", cfg.gets("gfx", "opengl") == "vulkan" ? "Vulkan" : "OpenGL"); break;
 		case VR_LATENCY: snprintf(v, sizeof(v), "%d ms", kLatency[std::clamp(cfg.geti("latency", 2), 0, 4)]); break;
 		case VR_REGION: {
 			static const char *es[4] = { "Japón", "EE. UU.", "Exportación", "Corea" }, *e[4] = { "Japan", "USA", "Export", "Korea" };
@@ -587,10 +591,14 @@ public:
 			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
 			break;
 		case VR_API:
-			cfg.set("renderer", std::string(cfg.gets("renderer", "own") == "own" ? "flycast" : "own"));
+			cfg.set("gfx", std::string(cfg.gets("gfx", "opengl") == "vulkan" ? "opengl" : "vulkan"));
 			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
 			break;
-		case VR_VSYNC: cfg.set("vsync", onOff(cfg.getb("vsync", true))); SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0); break;
+		case VR_VSYNC:
+			cfg.set("vsync", onOff(cfg.getb("vsync", true)));
+			if (useVk) vkp::setVsync(cfg.getb("vsync", true));
+			else SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0);
+			break;
 		case VR_FULL: setFullscreen(onOff((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)); return "";
 		case VR_VOL: cfg.set("volume", std::clamp(cfg.geti("volume", 100) + fwd * 10, 0, 100)); break;
 		case VR_LATENCY: cfg.set("latency", std::clamp(cfg.geti("latency", 2) + fwd, 0, 4)); break;
@@ -635,7 +643,7 @@ public:
 		VnbaMenuStatus s;
 		if (exists(romPath)) s.rom = "virnba.zip";
 		s.blocks = core.retro_vnba_block_count ? core.retro_vnba_block_count() : 0;
-		s.graphics = std::string("OpenGL 4.3") + T(" · por píxel", " · per pixel");
+		s.graphics = useVk ? "Vulkan · " + vkp::deviceName().substr(0, vkp::deviceName().find(" (")) : std::string("OpenGL 4.3") + T(" · por píxel", " · per pixel");
 		if (pad) s.gamepad = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Gamepad";
 		return s;
 	}
@@ -688,38 +696,47 @@ int main(int argc, char **argv)
 	setenv("VNBA_DATA_DIR", dataDir.c_str(), 1);
 #endif
 	applyWidescreenEnv();
-	// renderer: the project's own is the only one (phase 2, milestone 6); it needs OpenGL 4.3
-
-	// window + OpenGL 4.3 core (per-pixel sorting), 3.3 core otherwise
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-	const Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (generating ? SDL_WINDOW_HIDDEN : 0);
+	// graphics: Vulkan 1.3 (option "Graphics API"), else OpenGL 4.3 core (3.3: menus only, no picture)
 	const int ww = cfg.geti("window_w", 1280), wh = cfg.geti("window_h", 720);
-	for (int v : { 43, 33 }) {
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, v / 10);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, v % 10);
-		window = SDL_CreateWindow(VNBA_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
-		if (window && (glctx = SDL_GL_CreateContext(window)) != nullptr) break;
-		if (window) { SDL_DestroyWindow(window); window = nullptr; }
-		if (v == 43)	// no OpenGL 4.3: the core's renderer cannot start (nothing is drawn)
-			fprintf(stderr, "OpenGL 4.3 not available: the game picture needs it\n");
+	std::string vkError;
+	if (cfg.gets("gfx", "opengl") == "vulkan" && !generating) {
+		window = SDL_CreateWindow(VNBA_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh,
+				SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+		if (!window) vkError = SDL_GetError();
+		else if (vkp::init(window, cfg.getb("vsync", true), vkError)) useVk = true;
+		else { vkp::shutdown(); SDL_DestroyWindow(window); window = nullptr; }
+		if (!useVk) fprintf(stderr, "Vulkan: %s (using OpenGL)\n", vkError.c_str());
 	}
-	if (!window || !glctx || !loadGL()) { message("No se ha podido iniciar OpenGL 3.3.", "Could not start OpenGL 3.3."); return 1; }
-	SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0);
-	if (cfg.getb("fullscreen", false)) setFullscreen(true);
-	glGenVertexArrays(1, &vao);
-	progCopy = compile(kFSCopy); progFxaa = compile(kFSFxaa);
-	progColor = compile(R"(#version 330 core
+	if (!useVk) {
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+		SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+		const Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (generating ? SDL_WINDOW_HIDDEN : 0);
+		for (int v : { 43, 33 }) {
+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, v / 10);
+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, v % 10);
+			window = SDL_CreateWindow(VNBA_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
+			if (window && (glctx = SDL_GL_CreateContext(window)) != nullptr) break;
+			if (window) { SDL_DestroyWindow(window); window = nullptr; }
+			if (v == 43)	// no OpenGL 4.3: the core's renderer cannot start (nothing is drawn)
+				fprintf(stderr, "OpenGL 4.3 not available: the game picture needs it\n");
+		}
+		if (!window || !glctx || !loadGL()) { message("No se ha podido iniciar OpenGL 3.3.", "Could not start OpenGL 3.3."); return 1; }
+		SDL_GL_SetSwapInterval(cfg.getb("vsync", true) ? 1 : 0);
+		glGenVertexArrays(1, &vao);
+		progCopy = compile(kFSCopy); progFxaa = compile(kFSFxaa);
+		progColor = compile(R"(#version 330 core
 uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
-	glGenTextures(1, &menuTex);
-	glBindTexture(GL_TEXTURE_2D, menuTex);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	ensureFbo(640, 480);
+		glGenTextures(1, &menuTex);
+		glBindTexture(GL_TEXTURE_2D, menuTex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		ensureFbo(640, 480);
+	}
+	if (cfg.getb("fullscreen", false)) setFullscreen(true);
 	vnba_menu_set_host(&host);
 	openPad();
 
@@ -751,7 +768,7 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			message("No se ha podido cargar el juego (¿falta data/naomi.zip la primera vez?).", "The game could not be loaded (is data/naomi.zip missing the first time?).");
 	}
 	retro_system_av_info av {};
-	if (gameLoaded) { core.retro_get_system_av_info(&av); ensureFbo(av.geometry.max_width, av.geometry.max_height); }
+	if (gameLoaded) { core.retro_get_system_av_info(&av); if (!useVk) ensureFbo(av.geometry.max_width, av.geometry.max_height); }
 	const double fps = av.timing.fps > 0 ? av.timing.fps : 59.94;
 	const int rate = av.timing.sample_rate > 0 ? (int)av.timing.sample_rate : 44100;
 
@@ -769,8 +786,23 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 	// test automation: VNBA_MENU_KEYS (digits as in the current program), VNBA_SHOT=<frame>:<file.ppm>
 	const char *testKeys = getenv("VNBA_MENU_KEYS");
 	size_t testPos = 0; int testWait = 40;
-	int shotFrame = -1; std::string shotFile;
-	if (const char *s = getenv("VNBA_SHOT")) { shotFrame = atoi(s); const char *c = strchr(s, ':'); if (c) shotFile = c + 1; }
+	// VNBA_SHOT=<frame>:<file.ppm>, or <f1>,<f2>,...:<prefix> (files <prefix><frame>.ppm, then quit)
+	std::vector<int> shotFrames; std::string shotFile; bool shotPrefix = false;
+	if (const char *s = getenv("VNBA_SHOT")) {
+		for (const char *p = s; *p && *p != ':'; p++)
+			if (p == s || p[-1] == ',') shotFrames.push_back(atoi(p));
+		const char *c = strchr(s, ':');
+		if (c) shotFile = c + 1;
+		shotPrefix = shotFrames.size() > 1;
+	}
+	auto shotAt = [&](int f) -> std::string {
+		for (size_t i = 0; i < shotFrames.size(); i++)
+			if (shotFrames[i] == f) {
+				if (shotPrefix && i + 1 == shotFrames.size()) quitRequested = true;
+				return shotPrefix ? shotFile + std::to_string(f) + ".ppm" : shotFile;
+			}
+		return "";
+	};
 	const int menuAt = getenv("VNBA_MENU_AT") ? atoi(getenv("VNBA_MENU_AT")) : -1;
 
 	Uint32 dpadRepeat = 0; int lastDir = -1;
@@ -866,66 +898,95 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		}
 
 		// present
-		int dw, dh;
-		SDL_GL_GetDrawableSize(window, &dw, &dh);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-		glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glDisable(GL_CULL_FACE);
-		glColorMask(1, 1, 1, 1);
-		glViewport(0, 0, dw, dh);
-		glClearColor(0, 0, 0, 1);
-		glClear(GL_COLOR_BUFFER_BIT);
-		if (running) {
-			const float aspect = cfg.getb("widescreen", true) ? 16.f / 9.f : 4.f / 3.f;
+		const float aspect = cfg.getb("widescreen", true) ? 16.f / 9.f : 4.f / 3.f;
+		auto gameRect = [&](int dw, int dh, float r[4]) {
 			float w = 2.f, h = 2.f;
 			if ((float)dw / dh > aspect) w = 2.f * aspect * dh / dw; else h = 2.f * dw / aspect / dh;
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, fboTex);
-			GLuint p = cfg.getb("fxaa", false) ? progFxaa : progCopy;
-			glUseProgram(p);
-			glUniform1i(glGetUniformLocation(p, "tex"), 0);
-			if (p == progFxaa) glUniform2f(glGetUniformLocation(p, "texel"), 1.f / fboW, 1.f / fboH);
-			// the core draws with the origin at the bottom left (OpenGL convention)
-			const bool flip = !hw.bottom_left_origin;
-			const float u1 = (float)frameW / fboW, v1 = (float)frameH / fboH;
-			quad(p, -w / 2, -h / 2, w / 2, h / 2, 0, flip ? v1 : 0, u1, flip ? 0 : v1);
-		}
-		if (inMenu) {
-			glEnable(GL_BLEND);
-			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-			if (running) {	// darken the game behind the pause menu
-				glUseProgram(progColor);
-				glUniform4f(glGetUniformLocation(progColor, "col"), 0.01f, 0.02f, 0.05f, 0.7f);
-				quad(progColor, -1, -1, 1, 1, 0, 0, 1, 1);
+			r[0] = -w / 2; r[1] = -h / 2; r[2] = w / 2; r[3] = h / 2;
+		};
+		const float pulse = 0.5f + 0.5f * std::sin(SDL_GetTicks() / 1000.f * 4);
+		if (useVk) {
+			int dw, dh;
+			SDL_Vulkan_GetDrawableSize(window, &dw, &dh);
+			vkp::Frame f;
+			f.game = running;
+			if (dw > 0 && dh > 0) gameRect(dw, dh, f.gameRect);
+			f.fxaa = cfg.getb("fxaa", false);
+			f.menu = inMenu;
+			f.darken = running;
+			if (inMenu && dw > 0 && dh > 0) {
+				if (vnba_menu_render(screen, dw, dh)) f.menuPixels = vnba_menu_pixels(&f.menuW, &f.menuH);
+				int cw, ch; vnba_menu_pixels(&cw, &ch);
+				float box[4]; vnba_menu_selection(box);
+				f.pulseRect[0] = box[0] / cw * 2 - 1; f.pulseRect[1] = 1 - (box[1] + box[3]) / ch * 2;
+				f.pulseRect[2] = (box[0] + box[2]) / cw * 2 - 1; f.pulseRect[3] = 1 - box[1] / ch * 2;
+				f.pulseAlpha = 0.11f * pulse;
 			}
-			if (vnba_menu_render(screen, dw, dh)) {
-				int cw, ch;
-				const uint32_t *px = vnba_menu_pixels(&cw, &ch);
+			f.screenshot = shotAt(++frame);
+			vkp::present(f);
+		}
+		else {
+			int dw, dh;
+			SDL_GL_GetDrawableSize(window, &dw, &dh);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glDisable(GL_CULL_FACE);
+			glColorMask(1, 1, 1, 1);
+			glViewport(0, 0, dw, dh);
+			glClearColor(0, 0, 0, 1);
+			glClear(GL_COLOR_BUFFER_BIT);
+			if (running) {
+				float gr[4]; gameRect(dw, dh, gr);
+				glActiveTexture(GL_TEXTURE0);
+				glBindTexture(GL_TEXTURE_2D, fboTex);
+				GLuint p = cfg.getb("fxaa", false) ? progFxaa : progCopy;
+				glUseProgram(p);
+				glUniform1i(glGetUniformLocation(p, "tex"), 0);
+				if (p == progFxaa) glUniform2f(glGetUniformLocation(p, "texel"), 1.f / fboW, 1.f / fboH);
+				glUniform2f(glGetUniformLocation(p, "uvMax"), (frameW - 0.5f) / fboW, (frameH - 0.5f) / fboH);
+				// the core draws with the origin at the bottom left (OpenGL convention)
+				const bool flip = !hw.bottom_left_origin;
+				const float u1 = (float)frameW / fboW, v1 = (float)frameH / fboH;
+				quad(p, gr[0], gr[1], gr[2], gr[3], 0, flip ? v1 : 0, u1, flip ? 0 : v1);
+			}
+			if (inMenu) {
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				if (running) {	// darken the game behind the pause menu
+					glUseProgram(progColor);
+					glUniform4f(glGetUniformLocation(progColor, "col"), 0.01f, 0.02f, 0.05f, 0.7f);
+					quad(progColor, -1, -1, 1, 1, 0, 0, 1, 1);
+				}
+				if (vnba_menu_render(screen, dw, dh)) {
+					int cw, ch;
+					const uint32_t *px = vnba_menu_pixels(&cw, &ch);
+					glBindTexture(GL_TEXTURE_2D, menuTex);
+					glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+					glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+				}
+				glActiveTexture(GL_TEXTURE0);
 				glBindTexture(GL_TEXTURE_2D, menuTex);
-				glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+				glUseProgram(progCopy);
+				glUniform1i(glGetUniformLocation(progCopy, "tex"), 0);
+				glUniform2f(glGetUniformLocation(progCopy, "uvMax"), 1.f, 1.f);
+				quad(progCopy, -1, -1, 1, 1, 0, 1, 1, 0);	// canvas rows go top to bottom
+				// pulse of the selected item
+				int cw, ch; vnba_menu_pixels(&cw, &ch);
+				float box[4]; vnba_menu_selection(box);
+				glUseProgram(progColor);
+				glUniform4f(glGetUniformLocation(progColor, "col"), 1.f, 0.63f, 0.24f, 0.11f * pulse);
+				quad(progColor, box[0] / cw * 2 - 1, 1 - (box[1] + box[3]) / ch * 2, (box[0] + box[2]) / cw * 2 - 1, 1 - box[1] / ch * 2, 0, 0, 1, 1);
+				glDisable(GL_BLEND);
 			}
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, menuTex);
-			glUseProgram(progCopy);
-			glUniform1i(glGetUniformLocation(progCopy, "tex"), 0);
-			quad(progCopy, -1, -1, 1, 1, 0, 1, 1, 0);	// canvas rows go top to bottom
-			// pulse of the selected item
-			int cw, ch; vnba_menu_pixels(&cw, &ch);
-			float box[4]; vnba_menu_selection(box);
-			const float pulse = 0.5f + 0.5f * std::sin(SDL_GetTicks() / 1000.f * 4);
-			glUseProgram(progColor);
-			glUniform4f(glGetUniformLocation(progColor, "col"), 1.f, 0.63f, 0.24f, 0.11f * pulse);
-			quad(progColor, box[0] / cw * 2 - 1, 1 - (box[1] + box[3]) / ch * 2, (box[0] + box[2]) / cw * 2 - 1, 1 - box[1] / ch * 2, 0, 0, 1, 1);
-			glDisable(GL_BLEND);
+			const std::string shot = shotAt(++frame);
+			if (!shot.empty()) {	// test: screenshot of the window
+				std::vector<uint8_t> px((size_t)dw * dh * 3);
+				glPixelStorei(GL_PACK_ALIGNMENT, 1);
+				glReadPixels(0, 0, dw, dh, 0x1907 /*GL_RGB*/, GL_UNSIGNED_BYTE, px.data());
+				FILE *f = fopen(shot.c_str(), "wb");
+				if (f) { fprintf(f, "P6\n%d %d\n255\n", dw, dh); for (int y = dh - 1; y >= 0; y--) fwrite(&px[(size_t)y * dw * 3], 1, dw * 3, f); fclose(f); }
+			}
+			SDL_GL_SwapWindow(window);
 		}
-		if (++frame == shotFrame && !shotFile.empty()) {	// test: screenshot of the window
-			std::vector<uint8_t> px((size_t)dw * dh * 3);
-			glPixelStorei(GL_PACK_ALIGNMENT, 1);
-			glReadPixels(0, 0, dw, dh, 0x1907 /*GL_RGB*/, GL_UNSIGNED_BYTE, px.data());
-			FILE *f = fopen(shotFile.c_str(), "wb");
-			if (f) { fprintf(f, "P6\n%d %d\n255\n", dw, dh); for (int y = dh - 1; y >= 0; y--) fwrite(&px[(size_t)y * dw * 3], 1, dw * 3, f); fclose(f); }
-		}
-		SDL_GL_SwapWindow(window);
 
 		// audio + pacing: the game runs at the board's rate, the queued audio keeps it steady
 		if (runFrame && audioDev) {
@@ -948,6 +1009,7 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 	cfg.save();
 	if (gameLoaded) core.retro_unload_game();
 	core.retro_deinit();
+	if (useVk) vkp::shutdown();
 	SDL_Quit();
 	return 0;
 }

@@ -44,6 +44,8 @@
 #include <direct.h>
 #endif
 
+bool vnba_use_vulkan();	// the program gave a Vulkan device (vnba_vk.cpp)
+
 namespace {
 
 retro_environment_t environ_cb;
@@ -574,12 +576,13 @@ bool retro_load_game(const retro_game_info *game)
 
 	readOptions(true);
 
-	// OpenGL 4.3 core profile for the renderer (the frontend's choice otherwise)
+	// Vulkan: the program owns the device (vnba_vk_set_host), no context to negotiate.
+	// OpenGL: 4.3 core profile for the renderer (the frontend's choice otherwise)
 	unsigned preferred = RETRO_HW_CONTEXT_OPENGL_CORE;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred)
 			|| (preferred != RETRO_HW_CONTEXT_OPENGL && preferred != RETRO_HW_CONTEXT_OPENGL_CORE))
 		preferred = RETRO_HW_CONTEXT_OPENGL_CORE;
-	if (!setGlRender(preferred, preferred == RETRO_HW_CONTEXT_OPENGL_CORE ? 4 : 0, preferred == RETRO_HW_CONTEXT_OPENGL_CORE ? 3 : 0)
+	if (!vnba_use_vulkan() && !setGlRender(preferred, preferred == RETRO_HW_CONTEXT_OPENGL_CORE ? 4 : 0, preferred == RETRO_HW_CONTEXT_OPENGL_CORE ? 3 : 0)
 			&& !setGlRender(RETRO_HW_CONTEXT_OPENGL_CORE, 3, 2))
 		return false;
 
@@ -593,11 +596,17 @@ bool retro_load_game(const retro_game_info *game)
 		return false;
 	}
 	config::Rotate90 = false;	// rotation would be the frontend's
+	if (vnba_use_vulkan()) {	// no context reset will come: the renderer starts now
+		rend_term_renderer();
+		rend_init_renderer();
+	}
 	return true;
 }
 
 void retro_unload_game()
 {
+	if (vnba_use_vulkan())
+		rend_term_renderer();	// before the program destroys its device
 	emu.unloadGame();
 	gamePath.clear();
 }
@@ -625,7 +634,8 @@ void retro_run()
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
 		readOptions(false);
 
-	glsm_ctl(GLSM_CTL_STATE_BIND, nullptr);
+	if (!vnba_use_vulkan())
+		glsm_ctl(GLSM_CTL_STATE_BIND, nullptr);
 	if (firstRun)
 		emu.start();
 
@@ -648,7 +658,8 @@ void retro_run()
 		os_notify(e.what(), 5000);
 		environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
 	}
-	glsm_ctl(GLSM_CTL_STATE_UNBIND, nullptr);
+	if (!vnba_use_vulkan())
+		glsm_ctl(GLSM_CTL_STATE_UNBIND, nullptr);
 
 	video_cb(isDupe ? nullptr : RETRO_HW_FRAME_BUFFER_VALID, framebufferWidth, framebufferHeight, 0);
 	audioUpload();

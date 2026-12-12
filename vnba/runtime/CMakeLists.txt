@@ -57,6 +57,7 @@ target_sources(vnba_runtime_objs PRIVATE
 	${CORE}/vnba/render/vnba_ta_fifo.cpp
 	${CORE}/vnba/render/vnba_renderer_if.cpp
 	${CORE}/vnba/render/vnba_gl.cpp
+	${CORE}/vnba/render/vnba_vk.cpp
 	${CORE}/vnba/render/vnba_ta.cpp
 	${CORE}/vnba/render/vnba_tex.cpp
 	${CORE}/vnba/render/vnba_view.cpp
@@ -85,7 +86,8 @@ target_include_directories(vnba_runtime_objs PRIVATE
 	${DEPS}/nowide/include
 	${DEPS}/xbyak
 	${DEPS}/glm
-	${DEPS}/stb)
+	${DEPS}/stb
+	${DEPS}/Vulkan-Headers/include)
 target_compile_definitions(vnba_runtime_objs PRIVATE
 	LIBRETRO HAVE_OPENGL HAVE_OIT USE_OPENGL NDEBUG
 	VNBA_OWN_BOARD VNBA_OWN_MAPLE VNBA_OWN_NAOMI VNBA_OWN_RENDERER VNBA_OWN_FRONT

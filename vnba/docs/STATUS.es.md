@@ -24,6 +24,23 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-12) — opción gráfica Vulkan
+
+- **Renderizador propio en Vulkan 1.3** (`core/vnba/render/vnba_vk.cpp`): el mismo que el de OpenGL paso a paso
+  (z = 1/w con depth clamp, modos de profundidad y culling del hardware, volúmenes modificadores con stencil,
+  translúcidos ordenados por píxel en un A-buffer, paletas, niebla, render a textura). Renderizado dinámico y
+  estado dinámico; sombreadores en `core/vnba/render/vk`, SPIR-V generado por `vnba/tools/vk_shaders.py`
+  (`vnba_vk_spirv.h`, en el repositorio). Memoria con VulkanMemoryAllocator.
+- **Presentación Vulkan en el programa** (`vnba/native/vk_present.cpp`): instancia, dispositivo, swapchain, copia o
+  FXAA, menús encima, vsync, capturas. Sin bibliotecas nuevas: el cargador de Vulkan del sistema vía SDL.
+- Opción **Ajustes > Gráficos: OpenGL / Vulkan** (`gfx` en vnba.ini), se aplica al reiniciar; si Vulkan no está,
+  vuelve a OpenGL.
+- Validación (lavapipe vs llvmpipe, `VNBA_SYNC_RENDER=1`, `VNBA_SHOT=f1,f2,...:prefijo`): 8 escenas de 300 a
+  10.000 frames con 45–60 dB y como mucho un 0,2 % de píxeles distintos; tras corregir el borde, el frame 2.000 es
+  idéntico píxel a píxel. Menús iguales. Capas de validación de Khronos: sin errores.
+- Corregido de paso en OpenGL: la presentación muestreaba fuera de la imagen en la fila superior y la columna
+  derecha (línea de un píxel); ahora se limita a la imagen.
+
 ## Novedades (2026-12-11, noche) — fase 2, hito 6: generador de código propio
 
 - **Generador propio** (`core/vnba/gen/vnba_gen.cpp`): explora el programa igual que antes

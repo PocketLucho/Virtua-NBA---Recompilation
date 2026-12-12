@@ -27,7 +27,10 @@ TROUBLESHOOTING
 - After updating the .exe to a new version: run BUILD_GAME.bat again.
 - Boot problems: delete data\vnba_boot_*.state (recreated with naomi.zip).
 
-REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3.
+REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3 or Vulkan 1.3.
+
+GRAPHICS: OpenGL (default) or Vulkan. Choose it in Settings > Graphics; it applies the next time
+the program starts. If Vulkan is not available on the computer, the program uses OpenGL.
 
 GPL v2 license (it started from Flycast; the program is now the project's own code). Source code:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

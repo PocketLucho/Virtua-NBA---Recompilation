@@ -38,7 +38,8 @@ The recompiled code is generated on your PC from your own ROM (see below).
 * BIOS-free boot from a snapshot, one per BIOS region (Japan, USA, Export, Korea), region selector.
 * **Native 16:9**: the game camera renders the real wide view (no culled players at the edges) while the HUD
   keeps its 4:3 proportions; 2D screens are pillarboxed with stretched edge pixels.
-* FXAA antialiasing (DirectX 11 / OpenGL) on top of supersampling (internal resolution).
+* FXAA antialiasing on top of supersampling (internal resolution).
+* Graphics API: OpenGL 4.3 or Vulkan 1.3 (Settings > Graphics; falls back to OpenGL if Vulkan is missing).
 * Built-in cheats: infinite game clock, infinite shot clock.
 * Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Game, Video, Audio, Cheats and
   System, keyboard and gamepad navigation, Spanish and English. Flycast's full settings stay reachable from
@@ -82,11 +83,13 @@ Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Devel
 
 ## The program
 
-`VirtuaNBA-Recompiled` is the project's own program (`vnba/native` + `vnba/runtime`): window, OpenGL
-presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states, cheats and
+`VirtuaNBA-Recompiled` is the project's own program (`vnba/native` + `vnba/runtime`): window, OpenGL or
+Vulkan presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states, cheats and
 menus, with the project's own NAOMI board emulation linked in. The builder step uses the same program
 (`VNBA_GENERATE`) and the project's own code generator (`core/vnba/gen`). Of Flycast only the SH-4 opcode
-table remains. Needs OpenGL 4.3. Not available yet: online play, button remapping, Vulkan.
+table remains. Needs OpenGL 4.3 or Vulkan 1.3. The own renderer exists in both APIs (`core/vnba/render/vnba_gl.cpp`,
+`vnba_vk.cpp`; Vulkan shaders in `core/vnba/render/vk`, SPIR-V rebuilt with `vnba/tools/vk_shaders.py`).
+Not available yet: online play, button remapping.
 Keys: arrows, Z X C V (buttons 1-4), Enter (start), 5 (coin), Esc/Tab (menu), F11 (fullscreen).
 Gamepad: A B X Y = buttons 1-4, Back = coin, Guide or Back+Start = menu.
 

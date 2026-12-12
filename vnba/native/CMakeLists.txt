@@ -17,7 +17,7 @@ else()
 	set(SDL_LIBS SDL2::SDL2)
 endif()
 
-add_executable(VirtuaNBA-Native WIN32 main.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
+add_executable(VirtuaNBA-Native WIN32 main.cpp vk_present.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
 
 # The emulated NAOMI (vnba/runtime) linked into the program (phase 2, milestone 6). OFF: loaded at
 # run time as a libretro core (vnba_core.so / .dll), as before.
@@ -27,7 +27,7 @@ if(VNBA_STATIC_RUNTIME)
 	target_link_libraries(VirtuaNBA-Native PRIVATE vnba_runtime)
 	target_compile_definitions(VirtuaNBA-Native PRIVATE VNBA_STATIC_RUNTIME)
 endif()
-target_include_directories(VirtuaNBA-Native PRIVATE ${ROOT}/core ${ROOT}/core/ui/vnba ${ROOT}/core/deps/libretro-common/include)
+target_include_directories(VirtuaNBA-Native PRIVATE ${ROOT}/core ${ROOT}/core/ui/vnba ${ROOT}/core/deps/libretro-common/include ${ROOT}/core/deps/Vulkan-Headers/include)
 target_link_libraries(VirtuaNBA-Native PRIVATE ${SDL_LIBS} ${CMAKE_DL_LIBS})
 if(WIN32)
 	target_sources(VirtuaNBA-Native PRIVATE ${ROOT}/shell/windows/vnba/vnba.rc)
