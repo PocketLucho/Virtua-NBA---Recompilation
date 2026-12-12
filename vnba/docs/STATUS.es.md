@@ -24,6 +24,26 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-12, noche) — velocidad del código generado (−53 % de CPU)
+
+Medido en el hilo de emulación (muestras de perf, 800 fotogramas, sin contar el renderizado):
+módulo propio anterior 18.345 → 8.667 (SHIL de referencia: 11.625). Sesión de 12.100 fotogramas,
+arranque por BIOS y modo panorámico: RAM idéntica.
+
+- **Instrucciones en línea** (`inlineOp` en `core/vnba/gen/vnba_gen.cpp`): unas 70 instrucciones frecuentes
+  (enteras, cargas/guardados con `aot_read*/aot_write*`, `fmov` en SZ=0/1, `fadd/fsub/fmul/fcmp` con PR=0, bt/bf)
+  se escriben en C++ con la semántica exacta del intérprete; el 86 % de las llamadas al intérprete desaparecen.
+  Ojo: `fschg` cambia SZ dentro de un bloque (no lo termina): el generador sigue el SZ instrucción a instrucción.
+- **Época de escrituras + caché de saltos** (`aot_executor.cpp`): `writeEpoch` sube con cada escritura en una
+  página de código protegida (y al reiniciar el estado); un bloque confirmado en la época actual se ejecuta sin
+  revisar páginas, y una caché directa de 8.192 entradas (pc, fpu, época) evita la cadena de búsquedas.
+- **Enlace de bloques**: al final de cada bloque (salvo los que comprueban interrupciones o llevan `rte`), si el
+  PC es uno de sus sucesores estáticos, quedan ciclos en el intervalo y el modo FPU coincide, se llama
+  directamente a la versión del sucesor cuya celda `vnba_link[i]` tiene la época actual (la escribe el ejecutor
+  al confirmar el bloque; nunca en el arranque, con diagnósticos ni para los bloques con gancho del panorámico).
+  El módulo exporta `vnba_game_links` (opcional: módulos anteriores siguen funcionando sin enlace).
+  `VNBA_NO_LINK=1` lo desactiva; `VNBA_BLOCK_TRACE=<f> VNBA_BLOCK_TRACE_FROM=<intervalo>` traza bloque a bloque.
+
 ## Novedades (2026-12-12, noche) — reasignación de controles
 
 - Página **Ajustes > Controles** en el programa propio: botones 1-4, Start, Moneda y las cuatro direcciones, cada

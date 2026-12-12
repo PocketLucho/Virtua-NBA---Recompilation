@@ -18,6 +18,7 @@ extern const size_t aot_block_count;
 const AotBlockEntry *aot_table(size_t& count);
 size_t aot_table_count();
 bool aot_module_loaded();
+u32 *aot_module_links(const volatile u32 *epoch);
 void aot_module_sync();
 
 // Lockstep verification support: when aot_verify_replay is set, memory accesses made by

@@ -50,6 +50,19 @@ void DYNACALL write32(u32 addr, u32 data) { host.write32(addr, data); }
 void DYNACALL write64(u32 addr, u64 data) { host.write64(addr, data); }
 }
 
+// Block linking (core/vnba/gen/vnba_gen.cpp): a block may call its successor directly when the
+// successor's cell holds the executor's current write epoch, i.e. the executor confirmed that
+// block (code unchanged) since the last write to protected code. Until the executor asks for the
+// cells, the epoch below never matches one.
+extern u32 vnba_link[];
+static const volatile u32 kNoEpoch = 0xFFFFFFFFu;
+const volatile u32 *vnba_epoch = &kNoEpoch;
+VNBA_EXPORT u32 *vnba_game_links(const volatile u32 *epoch)
+{
+	vnba_epoch = epoch;
+	return vnba_link;
+}
+
 VNBA_EXPORT const AotBlockEntry *vnba_game_init(const AotHostApi *api, size_t *count)
 {
 	if (api == nullptr || api->version != VNBA_GAME_API_VERSION || api->contextSize != sizeof(Sh4Context))

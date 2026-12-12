@@ -55,6 +55,7 @@ struct Slot {
 	std::vector<const AotBlockEntry *> versions;
 	const AotBlockEntry *cur = nullptr;	// version matching guest memory, valid while gen matches
 	u32 gen = 0;
+	u32 epoch = 0;	// writeEpoch when cur was last confirmed (0: check gen / hash)
 };
 
 // RAM page tracking (4 KB pages): a generation counter that changes whenever the page is
@@ -63,6 +64,11 @@ struct Slot {
 constexpr u32 AOT_PAGE_SHIFT = 12;
 constexpr u32 MAX_PAGE_FAULTS = 32;
 std::vector<u32> pageGen;
+// Bumped by every write to a protected code page (and on state resets): while a slot's epoch
+// equals it, none of its pages can have changed since it was confirmed, so the per-run page
+// checks are skipped.
+volatile u32 writeEpoch = 1;	// also read by the game module's linked blocks
+inline void bumpEpoch() { u32 e = writeEpoch + 1; writeEpoch = e == 0xFFFFFFFFu || e == 0 ? 1 : e; }
 std::vector<u16> pageFaults;
 std::vector<bool> pageLocked;
 u32 ramMask;
@@ -163,6 +169,7 @@ bool aotRamWrite(u32 addr)
 		return false;
 	pageLocked[page] = false;
 	pageGen[page]++;
+	bumpEpoch();
 	if (getenv("VNBA_WATCH_OVERLAY") != nullptr && page >= 0x20 && page < 0x60)
 	{
 		// keep watching the overlay area: re-lock right after this write completes is not possible here,
@@ -293,6 +300,9 @@ public:
 			sp->versions.push_back(&e);
 		}
 		INFO_LOG(DYNAREC, "AOT executor: %zu precompiled blocks at %zu addresses", blockCount, slots.size());
+		tableBase = blocks;
+		tableSize = blockCount;
+		linkCells = aot_module_links(&writeEpoch);
 		trackPages = getenv("VNBA_AOT_NOPROTECT") == nullptr;
 		if (const char *p = getenv("VNBA_AOT_MISSES"))
 			missLog = fopen(p, "w");
@@ -323,7 +333,11 @@ public:
 	{
 		// guest code may have been replaced: re-verify every block before running it again
 		for (Slot& slot : slots)
+		{
 			slot.cur = nullptr;
+			slot.epoch = 0;
+		}
+		bumpEpoch();	// and the jump cache
 	}
 
 	void Reset(bool hard) override
@@ -343,6 +357,7 @@ public:
 			if (pageLocked[i])
 				bm_UnlockPage(i << AOT_PAGE_SHIFT, 1 << AOT_PAGE_SHIFT);
 		pageGen.assign(pages, 1);
+		bumpEpoch();
 		pageFaults.assign(pages, 0);
 		pageLocked.assign(pages, false);
 		aot_ram_write_hook = trackPages ? aotRamWrite : nullptr;
@@ -374,6 +389,7 @@ public:
 							step();
 						while (ctx->cycle_counter > 0);
 						ctx->cycle_counter += SH4_TIMESLICE;
+						btSlice++;
 						if (AOT_UNLIKELY(overlayDir != nullptr))
 							watchOverlay();
 						if (AOT_UNLIKELY(!pokes.empty()))
@@ -562,7 +578,37 @@ private:
 		}
 		else
 			e.fn(ctx);
+		if (AOT_UNLIKELY(btFile != nullptr) && btSlice >= btFrom && btSlice < btFrom + btCount)
+		{
+			// VNBA_BLOCK_TRACE=<file> VNBA_BLOCK_TRACE_FROM=<timeslice> [VNBA_BLOCK_TRACE_COUNT]: state after each block
+			u32 h = 2166136261u, f = 2166136261u;
+			for (int i = 0; i < 16; i++) { h = (h ^ ctx->r[i]) * 16777619u; f = (f ^ ctx->fr_hex(i)) * 16777619u; }
+			fprintf(btFile, "%llu %08x pc=%08x T=%u h=%08x f=%08x macl=%08x pr=%08x cc=%d\n", (unsigned long long)btSlice, e.vaddr, ctx->pc,
+					(u32)ctx->sr.T, h, f, ctx->mac.l, ctx->pr, ctx->cycle_counter);
+		}
 	}
+	// Block linking: this block (confirmed in the current epoch) may be entered directly from
+	// another block. Not during boot, for blocks with a hook, or with diagnostics on.
+	const AotBlockEntry *tableBase = nullptr;
+	size_t tableSize = 0;
+	u32 *linkCells = nullptr;
+	bool noLink = getenv("VNBA_NO_LINK") != nullptr;
+	inline void markLink(const AotBlockEntry *e)
+	{
+		if (linkCells == nullptr || noLink || bootPending || verify || profOn || cpuTime || biosWatch || btFile != nullptr
+				|| e->vaddr == aot_hook_pc || e->vaddr == aot_hook_pc2)
+			return;
+		const size_t i = (size_t)(e - tableBase);
+		if (i < tableSize)
+			linkCells[i] = writeEpoch;
+	}
+	struct JumpCache { u32 pc, fpu, epoch; const AotBlockEntry *e; };
+	static constexpr u32 kJumpCache = 8192;
+	JumpCache jumpCache[kJumpCache] {};
+	FILE *btFile = getenv("VNBA_BLOCK_TRACE") ? fopen(getenv("VNBA_BLOCK_TRACE"), "w") : nullptr;
+	u64 btFrom = getenv("VNBA_BLOCK_TRACE_FROM") ? strtoull(getenv("VNBA_BLOCK_TRACE_FROM"), nullptr, 10) : 0;
+	u64 btCount = getenv("VNBA_BLOCK_TRACE_COUNT") ? strtoull(getenv("VNBA_BLOCK_TRACE_COUNT"), nullptr, 10) : 4;
+	u64 btSlice = 0;
 
 	// Page generation for the block at pc (0 = untracked: must hash-check every run)
 	static inline u32 blockGen(u32 pc, u32 size)
@@ -637,6 +683,13 @@ private:
 		if (AOT_UNLIKELY(biosWatch))
 			watchBios(pc);
 		const u32 fpu = ctx->fpscr.full & FPU_MASK;
+		// jump cache: one compact entry per recent PC, valid while nothing protected was written
+		JumpCache& jcE = jumpCache[(pc >> 1) & (kJumpCache - 1)];
+		if (AOT_LIKELY(jcE.pc == pc && jcE.fpu == fpu && jcE.epoch == writeEpoch))
+		{
+			runBlock(*jcE.e);
+			return;
+		}
 		Slot *const *page = pageDir[pc >> 12].get();
 		Slot *sp = page != nullptr ? page[(pc & 0xfff) >> 1] : nullptr;
 		if (sp != nullptr)
@@ -645,9 +698,19 @@ private:
 			const AotBlockEntry *e = s.cur;
 			if (AOT_LIKELY(e != nullptr && e->fpu == fpu))
 			{
+				if (AOT_LIKELY(s.epoch == writeEpoch))
+				{
+					jcE = { pc, fpu, writeEpoch, e };
+					markLink(e);
+					runBlock(*e);
+					return;
+				}
 				u32 gen = blockGen(pc, e->size);
 				if (AOT_LIKELY(gen != 0 && gen == s.gen))
 				{
+					s.epoch = writeEpoch;
+					jcE = { pc, fpu, writeEpoch, e };
+					markLink(e);
 					runBlock(*e);
 					return;
 				}
@@ -663,6 +726,9 @@ private:
 				hashFails++;
 			s.cur = e;
 			s.gen = gen;
+			s.epoch = gen != 0 ? writeEpoch : 0;	// untracked pages: hash-checked on every run
+			if (gen != 0 && e != nullptr)
+				markLink(e);
 			if (e != nullptr)
 			{
 				runBlock(*e);

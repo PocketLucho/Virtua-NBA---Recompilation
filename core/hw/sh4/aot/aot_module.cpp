@@ -16,6 +16,8 @@
 static const AotBlockEntry *tableBlocks;
 static size_t tableCount;
 static VnbaGameInitFn moduleInit;
+typedef u32 *(*VnbaGameLinksFn)(const volatile u32 *epoch);
+static VnbaGameLinksFn moduleLinks;	// optional: modules from older builders have no block linking
 static std::string modulePath;
 static bool loaded;
 
@@ -94,6 +96,7 @@ static void load()
 		return;
 	}
 	moduleInit = (VnbaGameInitFn)(void *)GetProcAddress(h, VNBA_GAME_INIT_SYMBOL);
+	moduleLinks = (VnbaGameLinksFn)(void *)GetProcAddress(h, "vnba_game_links");
 #else
 	void *h = dlopen(modulePath.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (h == nullptr)
@@ -102,6 +105,7 @@ static void load()
 		return;
 	}
 	moduleInit = (VnbaGameInitFn)dlsym(h, VNBA_GAME_INIT_SYMBOL);
+	moduleLinks = (VnbaGameLinksFn)dlsym(h, "vnba_game_links");
 #endif
 	if (moduleInit == nullptr)
 	{
@@ -149,4 +153,11 @@ bool aot_module_loaded()
 {
 	load();
 	return moduleInit != nullptr && tableCount > 0;
+}
+
+// The game module's block link cells (one per table entry), or null: see aot_dll_shim.cpp
+u32 *aot_module_links(const volatile u32 *epoch)
+{
+	load();
+	return moduleInit != nullptr && moduleLinks != nullptr ? moduleLinks(epoch) : nullptr;
 }

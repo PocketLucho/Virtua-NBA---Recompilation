@@ -28,6 +28,7 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -91,6 +92,180 @@ std::string interp(u32 addr, u16 op)
 	return "\tctx->pc = " + hex(addr + 2) + "; OpPtr[" + hex4(op) + "](ctx, " + hex4(op) + ");\n";
 }
 
+// The most frequent instructions written out in C++ instead of a call into the interpreter, with
+// exactly the interpreter's semantics (core/hw/sh4/interpr/sh4_opcodes.cpp, sh4_fpu.cpp) and the
+// memory paths of the recompiled code (aot_read*/aot_write*: RAM directly, the rest through the
+// address space, as the interpreter's nommu accesses). The FPU's PR/SZ are those of the block's
+// variant (fpu), constant inside a block. Empty: not handled (the interpreter's function is called).
+std::string inlineOp(u32 a, u16 op, u32 fpu)
+{
+	const int n = (op >> 8) & 0xf, m = (op >> 4) & 0xf;
+	const std::string R = "ctx->r[", Rn = R + std::to_string(n) + "]", Rm = R + std::to_string(m) + "]", R0 = "ctx->r[0]";
+	const std::string T = "ctx->sr.T";
+	const s32 simm = (s8)(op & 0xff);
+	const u32 imm8 = op & 0xff, d4 = op & 0xf;
+	const bool sz = (fpu & 0x00100000) != 0, pr = (fpu & 0x00080000) != 0;
+	auto st = [](const std::string& x) { return "\t" + x + ";\n"; };
+	auto blk = [](const std::string& x) { return "\t{ " + x + " }\n"; };
+	auto cond = [&](const std::string& c) { return st(T + " = (" + c + ") ? 1 : 0"); };
+	auto num = [](s64 v) { return std::to_string(v); };
+	const std::string FRn = "ctx->fr[" + std::to_string(n) + "]", FRm = "ctx->fr[" + std::to_string(m) + "]";
+	const std::string FXn = "ctx->fr_hex(" + std::to_string(n) + ")", FXm = "ctx->fr_hex(" + std::to_string(m) + ")";
+	// 64-bit FPU register for fmov with SZ=1: DRn (bit 0 = 0) or XDn (bit 0 = 1)
+	auto dx = [](int r) { return std::string(r & 1 ? "ctx->xd_hex(" : "ctx->dr_hex(") + std::to_string(r >> 1) + ")"; };
+
+	switch (op >> 12) {
+	case 0x0:
+		switch (op & 0xf) {
+		case 0x4: return st("aot_write8(" + R0 + " + " + Rn + ", (u8)" + Rm + ")");
+		case 0x5: return st("aot_write16(" + R0 + " + " + Rn + ", (u16)" + Rm + ")");
+		case 0x6: return st("aot_write32(" + R0 + " + " + Rn + ", " + Rm + ")");
+		case 0x7: return st("ctx->mac.l = (u32)((s32)" + Rn + " * (s32)" + Rm + ")");
+		case 0xC: return st(Rn + " = (u32)aot_read8sx(" + Rm + " + " + R0 + ")");
+		case 0xD: return st(Rn + " = (u32)aot_read16sx(" + Rm + " + " + R0 + ")");
+		case 0xE: return st(Rn + " = aot_read32(" + Rm + " + " + R0 + ")");
+		}
+		if (op == 0x0009) return "\t;\n";				// nop
+		if (op == 0x0008) return st(T + " = 0");			// clrt
+		if (op == 0x0018) return st(T + " = 1");			// sett
+		if ((op & 0xF0FF) == 0x0029) return st(Rn + " = " + T);	// movt
+		if ((op & 0xF0FF) == 0x001A) return st(Rn + " = ctx->mac.l");	// sts macl
+		if ((op & 0xF0FF) == 0x000A) return st(Rn + " = ctx->mac.h");	// sts mach
+		if ((op & 0xF0FF) == 0x002A) return st(Rn + " = ctx->pr");	// sts pr
+		return "";
+	case 0x1: return st("aot_write32(" + Rn + " + " + num(d4 << 2) + ", " + Rm + ")");
+	case 0x2:
+		switch (op & 0xf) {
+		case 0x0: return st("aot_write8(" + Rn + ", (u8)" + Rm + ")");
+		case 0x1: return st("aot_write16(" + Rn + ", (u16)" + Rm + ")");
+		case 0x2: return st("aot_write32(" + Rn + ", " + Rm + ")");
+		case 0x4: return blk("const u32 addr = " + Rn + " - 1; aot_write8(addr, (u8)" + Rm + "); " + Rn + " = addr;");
+		case 0x5: return blk("const u32 addr = " + Rn + " - 2; aot_write16(addr, (u16)" + Rm + "); " + Rn + " = addr;");
+		case 0x6: return blk("const u32 addr = " + Rn + " - 4; aot_write32(addr, " + Rm + "); " + Rn + " = addr;");
+		case 0x8: return cond("(" + Rn + " & " + Rm + ") == 0");	// tst
+		case 0x9: return st(Rn + " &= " + Rm);
+		case 0xA: return st(Rn + " ^= " + Rm);
+		case 0xB: return st(Rn + " |= " + Rm);
+		case 0xD: return st(Rn + " = ((" + Rn + " >> 16) & 0xFFFF) | ((" + Rm + " << 16) & 0xFFFF0000)");	// xtrct
+		case 0xE: return st("ctx->mac.l = (u16)" + Rn + " * (u16)" + Rm);	// mulu.w
+		case 0xF: return st("ctx->mac.l = (u32)((s16)" + Rn + " * (s16)" + Rm + ")");	// muls.w
+		}
+		return "";
+	case 0x3:
+		switch (op & 0xf) {
+		case 0x0: return cond(Rm + " == " + Rn);
+		case 0x2: return cond(Rn + " >= " + Rm);
+		case 0x3: return cond("(s32)" + Rn + " >= (s32)" + Rm);
+		case 0x5: return st("ctx->mac.full = (u64)" + Rn + " * (u64)" + Rm);	// dmulu.l
+		case 0x6: return cond(Rn + " > " + Rm);
+		case 0x7: return cond("(s32)" + Rn + " > (s32)" + Rm);
+		case 0x8: return st(Rn + " -= " + Rm);
+		case 0xC: return st(Rn + " += " + Rm);
+		case 0xD: return st("ctx->mac.full = (s64)(s32)" + Rn + " * (s64)(s32)" + Rm);	// dmuls.l
+		}
+		return "";
+	case 0x4:
+		switch (op & 0xff) {
+		case 0x00: return blk(T + " = " + Rn + " >> 31; " + Rn + " <<= 1;");
+		case 0x20: return blk(T + " = " + Rn + " >> 31; " + Rn + " = ((s32)" + Rn + ") << 1;");
+		case 0x01: return blk(T + " = " + Rn + " & 1; " + Rn + " >>= 1;");
+		case 0x21: return blk(T + " = " + Rn + " & 1; " + Rn + " = ((s32)" + Rn + ") >> 1;");
+		case 0x08: return st(Rn + " <<= 2");
+		case 0x09: return st(Rn + " >>= 2");
+		case 0x18: return st(Rn + " <<= 8");
+		case 0x19: return st(Rn + " >>= 8");
+		case 0x28: return st(Rn + " <<= 16");
+		case 0x29: return st(Rn + " >>= 16");
+		case 0x10: return blk(Rn + " -= 1; " + T + " = " + Rn + " == 0 ? 1 : 0;");	// dt
+		case 0x11: return cond("(s32)" + Rn + " >= 0");	// cmp/pz
+		case 0x15: return cond("(s32)" + Rn + " > 0");	// cmp/pl
+		case 0x22: return blk("const u32 addr = " + Rn + " - 4; aot_write32(addr, ctx->pr); " + Rn + " = addr;");	// sts.l pr,@-Rn
+		case 0x26: return blk("ctx->pr = aot_read32(" + Rn + "); " + Rn + " += 4;");	// lds.l @Rn+,pr
+		case 0x2A: return st("ctx->pr = " + Rn);	// lds pr
+		}
+		if ((op & 0xf) == 0xC)	// shad
+			return blk("const u32 s = " + Rm + "; if ((s & 0x80000000) == 0) " + Rn + " <<= s & 0x1F; else if ((s & 0x1F) == 0) "
+					+ Rn + " = (s32)" + Rn + " >> 31; else " + Rn + " = (s32)" + Rn + " >> ((~s & 0x1F) + 1);");
+		if ((op & 0xf) == 0xD)	// shld
+			return blk("const u32 s = " + Rm + "; if ((s & 0x80000000) == 0) " + Rn + " <<= s & 0x1F; else if ((s & 0x1F) == 0) "
+					+ Rn + " = 0; else " + Rn + " = (u32)" + Rn + " >> ((~s & 0x1F) + 1);");
+		return "";
+	case 0x5: return st(Rn + " = aot_read32(" + Rm + " + " + num(d4 << 2) + ")");
+	case 0x6:
+		switch (op & 0xf) {
+		case 0x0: return st(Rn + " = (u32)aot_read8sx(" + Rm + ")");
+		case 0x1: return st(Rn + " = (u32)aot_read16sx(" + Rm + ")");
+		case 0x2: return st(Rn + " = aot_read32(" + Rm + ")");
+		case 0x3: return st(Rn + " = " + Rm);
+		case 0x4: return st(Rn + " = (u32)aot_read8sx(" + Rm + ")") + (n != m ? st(Rm + " += 1") : "");
+		case 0x5: return st(Rn + " = (u32)aot_read16sx(" + Rm + ")") + (n != m ? st(Rm + " += 2") : "");
+		case 0x6: return st(Rn + " = aot_read32(" + Rm + ")") + (n != m ? st(Rm + " += 4") : "");
+		case 0x7: return st(Rn + " = ~" + Rm);
+		case 0x8: return blk("const u32 rg = " + Rm + "; " + Rn + " = (rg & 0xFFFF0000) | ((rg & 0xFF) << 8) | ((rg >> 8) & 0xFF);");	// swap.b
+		case 0x9: return blk("const u32 rg = " + Rm + "; " + Rn + " = (rg << 16) | (u16)(rg >> 16);");	// swap.w
+		case 0xB: return st(Rn + " = -" + Rm);
+		case 0xC: return st(Rn + " = (u32)(u8)" + Rm);
+		case 0xD: return st(Rn + " = (u32)(u16)" + Rm);
+		case 0xE: return st(Rn + " = (u32)(s32)(s8)(u8)" + Rm);
+		case 0xF: return st(Rn + " = (u32)(s32)(s16)(u16)" + Rm);
+		}
+		return "";
+	case 0x7: return st(Rn + " += " + num(simm));
+	case 0x8:
+		switch (n) {
+		case 0x0: return st("aot_write8(" + Rm + " + " + num(d4) + ", (u8)" + R0 + ")");
+		case 0x1: return st("aot_write16(" + Rm + " + " + num(d4 << 1) + ", (u16)" + R0 + ")");
+		case 0x4: return st(R0 + " = (u32)aot_read8sx(" + Rm + " + " + num(d4) + ")");
+		case 0x5: return st(R0 + " = (u32)aot_read16sx(" + Rm + " + " + num(d4 << 1) + ")");
+		case 0x8: return cond(R0 + " == " + hex((u32)simm));	// cmp/eq #imm,r0
+		}
+		return "";
+	case 0x9: return st(Rn + " = (u32)aot_read16sx(" + hex(a + 4 + (imm8 << 1)) + ")");	// mov.w @(disp,pc)
+	case 0xC:
+		switch (n) {
+		case 0x7: return st(R0 + " = " + hex(((a + 4) & ~3u) + (imm8 << 2)));	// mova
+		case 0x8: return cond("(" + R0 + " & " + hex(imm8) + ") == 0");		// tst #imm
+		case 0x9: return st(R0 + " &= " + hex(imm8));
+		case 0xA: return st(R0 + " ^= " + hex(imm8));
+		case 0xB: return st(R0 + " |= " + hex(imm8));
+		}
+		return "";
+	case 0xD: return st(Rn + " = aot_read32(" + hex(((a + 4) & ~3u) + (imm8 << 2)) + ")");	// mov.l @(disp,pc)
+	case 0xE: return st(Rn + " = " + hex((u32)simm));	// mov #imm
+	case 0xF:
+		switch (op & 0xf) {
+		case 0x0: if (!pr) return st(FRn + " += " + FRm); return "";	// fadd
+		case 0x1: if (!pr) return st(FRn + " -= " + FRm); return "";	// fsub
+		case 0x2: if (!pr) return st(FRn + " *= " + FRm); return "";	// fmul
+		case 0x4: if (!pr) return cond(FRm + " == " + FRn); return "";	// fcmp/eq
+		case 0x5: if (!pr) return cond(FRn + " > " + FRm); return "";	// fcmp/gt
+		case 0x6:	// fmov @(r0,Rm)
+			if (!sz) return st(FXn + " = aot_read32(" + Rm + " + " + R0 + ")");
+			return st(dx(n) + " = aot_read64(" + Rm + " + " + R0 + ")");
+		case 0x7:	// fmov to @(r0,Rn)
+			if (!sz) return st("aot_write32(" + R0 + " + " + Rn + ", " + FXm + ")");
+			return st("aot_write64(" + Rn + " + " + R0 + ", " + dx(m) + ")");
+		case 0x8:	// fmov @Rm
+			if (!sz) return st(FXn + " = aot_read32(" + Rm + ")");
+			return st(dx(n) + " = aot_read64(" + Rm + ")");
+		case 0x9:	// fmov @Rm+
+			if (!sz) return st(FXn + " = aot_read32(" + Rm + ")") + st(Rm + " += 4");
+			return st(dx(n) + " = aot_read64(" + Rm + ")") + st(Rm + " += 8");
+		case 0xA:	// fmov to @Rn
+			if (!sz) return st("aot_write32(" + Rn + ", " + FXm + ")");
+			return st("aot_write64(" + Rn + ", " + dx(m) + ")");
+		case 0xB:	// fmov to @-Rn
+			if (!sz) return blk("const u32 addr = " + Rn + " - 4; aot_write32(addr, " + FXm + "); " + Rn + " = addr;");
+			return blk("const u32 addr = " + Rn + " - 8; aot_write64(addr, " + dx(m) + "); " + Rn + " = addr;");
+		case 0xC:	// fmov
+			if (!sz) return st(FRn + " = " + FRm);
+			return st(dx(n) + " = " + dx(m));
+		}
+		return "";
+	}
+	return "";
+}
+
 // the 32 x (ROTCL r1 ; DIV1 r2,r3) sequence after a DIV0 (same rules as vnba_block.cpp)
 bool divisionSequence(u32 at, int& r1, int& r2, int& r3)
 {
@@ -129,14 +304,18 @@ struct Block
 };
 
 // C++ for a block: what the interpreter does, with the delay slot of a branch inside the block
-std::string emitBlock(const BlockInfo& info, const std::string& name)
+std::string emitBlock(const BlockInfo& info, u32 fpu, const std::string& name)
 {
 	std::string s = "void " + name + "(Sh4Context *ctx)\n{\n";
 	s += "\tctx->cycle_counter -= " + std::to_string(info.cycles) + ";\n";
 	const u32 end = info.pc + info.size;
+	u32 curFpu = fpu;	// fschg flips SZ inside a block (it does not end one)
+	bool hasRte = false;
 	for (u32 a = info.pc; a < end; a += 2)
 	{
 		const u16 op = IReadMem16(a);
+		if (a != info.pc && IReadMem16(a - 2) == 0xF3FD)
+			curFpu ^= 0x00100000;
 		auto is = [op](u32 mask, u32 key) { return (op & mask) == key; };
 		const bool delayed = a + 4 == end && (is(0xFF00, 0x8D00) || is(0xFF00, 0x8F00) || is(0xF000, 0xA000)
 				|| is(0xF000, 0xB000) || is(0xF0FF, 0x0023) || is(0xF0FF, 0x0003) || is(0xF0FF, 0x402B)
@@ -159,9 +338,23 @@ std::string emitBlock(const BlockInfo& info, const std::string& name)
 				// rte: the interpreter runs the slot itself (with SR restored), counting its cycles
 				// as it does for any instruction: the block's charge stands
 				s += "\t{\n\tconst int cc = ctx->cycle_counter;\n" + interp(a, op) + "\tctx->cycle_counter = cc;\n\t}\n";
+				hasRte = true;
 				break;
 			}
-			s += interp(a, op);		// includes bt / bf (no delay slot)
+			if (a + 2 == end && (is(0xFF00, 0x8900) || is(0xFF00, 0x8B00))) {
+				// bt / bf (no delay slot): the block's end
+				const u32 target = a + 4 + (s32)(s8)(op & 0xff) * 2;
+				s += std::string("\tctx->pc = ctx->sr.T ") + (is(0xFF00, 0x8900) ? "!= 0" : "== 0") + " ? " + hex(target) + " : " + hex(a + 2) + ";\n";
+				continue;
+			}
+			const std::string in = inlineOp(a, op, curFpu);
+			if (in.empty())
+				s += interp(a, op);
+			else {
+				s += in;
+				if (a + 2 == end)	// the block ends after it: the next instruction
+					s += "\tctx->pc = " + hex(a + 2) + ";\n";
+			}
 			continue;
 		}
 		// a delayed branch: target and return address as the interpreter computes them before
@@ -186,7 +379,10 @@ std::string emitBlock(const BlockInfo& info, const std::string& name)
 		if (target.empty())
 			target = "target";
 		s += pre;
-		s += interp(a + 2, slot);
+		{
+			const std::string in = inlineOp(a + 2, slot, curFpu);
+			s += in.empty() ? interp(a + 2, slot) : in;
+		}
 		if (call)
 			s += "\tctx->pr = " + hex(a + 4) + ";\n";
 		s += "\tctx->pc = " + target + ";\n";
@@ -194,6 +390,17 @@ std::string emitBlock(const BlockInfo& info, const std::string& name)
 	}
 	if (info.checksInterrupts())
 		s += "\taot_update_intc();\n";
+	else if (!hasRte) {
+		// link to the next block when it is one of the static successors (filled in by write())
+		std::set<u32> next;
+		for (u32 t : { info.jump, info.next, end })
+			if (t != BlockInfo::kNoAddress && t != 0)
+				next.insert(t);
+		s += "\t/*@LINK";
+		for (u32 t : next)
+			s += " " + hex(t);
+		s += " */\n";
+	}
 	s += "}\n\n";
 	return s;
 }
@@ -281,6 +488,38 @@ public:
 		for (auto& kv : blocks)
 			items.push_back(&kv.second);	// sorted by (vaddr, fpu, hash)
 		const size_t per = (items.size() + units - 1) / units;
+		// every version of the blocks at an address, with its index in the table
+		std::map<u32, std::vector<size_t>> byAddr;
+		for (size_t i = 0; i < items.size(); i++)
+			byAddr[items[i]->vaddr].push_back(i);
+		// the /*@LINK targets */ marker -> calls to the successor's versions that the executor
+		// confirmed in the current epoch (same FPU mode, cycles left in the timeslice)
+		auto link = [&](const std::string& code, std::set<std::string>& decls) {
+			const size_t at = code.find("\t/*@LINK");
+			if (at == std::string::npos)
+				return code;
+			const size_t endAt = code.find("*/\n", at);
+			std::istringstream in(code.substr(at + 9, endAt - at - 9));
+			std::string out, t;
+			while (in >> t) {
+				const u32 target = (u32)strtoul(t.c_str(), nullptr, 16);
+				auto it = byAddr.find(target);
+				if (it == byAddr.end())
+					continue;
+				std::string calls;
+				for (size_t i : it->second) {
+					const Block *b = items[i];
+					calls += "\t\t\tif (fp == " + hex(b->fpu) + " && vnba_link[" + std::to_string(i) + "] == ep) { " + b->name + "(ctx); return; }\n";
+					decls.insert(b->name);
+				}
+				out += "\t\tif (np == " + hex(target) + ") {\n" + calls + "\t\t}\n";
+			}
+			std::string r = code.substr(0, at);
+			if (!out.empty())
+				r += "\tif (ctx->cycle_counter > 0) {\n\t\tconst u32 np = ctx->pc, fp = ctx->fpscr.full & 0x00180003u, ep = *vnba_epoch;\n"
+						+ out + "\t}\n";
+			return r + code.substr(endAt + 3);
+		};
 		for (int u = 0; u < units; u++)
 		{
 			char path[1024];
@@ -290,8 +529,14 @@ public:
 				return false;
 			fputs("// Generated from your ROM by the VIRTUA NBA - RECOMP builder -- do not distribute\n"
 					"#include \"vnba/gen/vnba_gen_prelude.h\"\n\n", f);
+			std::set<std::string> decls;
+			std::string body;
 			for (size_t i = u * per; i < std::min(items.size(), (u + 1) * per); i++)
-				fputs(items[i]->code.c_str(), f);
+				body += link(items[i]->code, decls);
+			for (const std::string& d : decls)
+				fprintf(f, "void %s(Sh4Context *);\n", d.c_str());
+			fputs("\n", f);
+			fputs(body.c_str(), f);
 			fclose(f);
 		}
 		char path[1024];
@@ -307,6 +552,7 @@ public:
 		for (const Block *b : items)
 			fprintf(f, "\t{ 0x%08Xu, 0x%06Xu, 0x%08Xu, %uu, %s },\n", b->vaddr, b->fpu, b->hash, b->size, b->name.c_str());
 		fputs("};\nconst size_t aot_block_count = sizeof(aot_blocks) / sizeof(aot_blocks[0]);\n", f);
+		fprintf(f, "u32 vnba_link[%zu];\n", items.size());
 		fclose(f);
 		fprintf(stderr, "VNBA generator: %zu blocks in %d files -> %s\n", items.size(), units, outDir);
 		return true;
@@ -336,7 +582,7 @@ private:
 			return;
 		char name[64];
 		snprintf(name, sizeof(name), "b_%08X_%06X_%08X", b.pc, fpu, hash);
-		blocks[key] = Block{ b.pc, fpu, hash, b.size, name, emitBlock(b, name) };
+		blocks[key] = Block{ b.pc, fpu, hash, b.size, name, emitBlock(b, fpu, name) };
 	}
 
 	void drain()

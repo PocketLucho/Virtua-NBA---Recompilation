@@ -5,6 +5,10 @@
 #include "hw/sh4/aot/aot_runtime.h"
 #include "hw/sh4/sh4_opcode_list.h"
 
+// block linking (see aot_dll_shim.cpp): one cell per block, the executor's write epoch
+extern u32 vnba_link[];
+extern const volatile u32 *vnba_epoch;
+
 // A DIV0U / DIV0S followed by 32 x (ROTCL r1 ; DIV1 r2,r3) is one 64/32-bit division, done at
 // once as the recompiled code always did (the DIV0 itself is not run: Q and M keep their values).
 // r1: dividend low / quotient, r2: divisor, r3: dividend high / remainder.
