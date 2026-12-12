@@ -16,6 +16,7 @@
 //      reicast_enable_dsp, reicast_delay_frame_swapping, reicast_allow_service_buttons
 //      reicast_region               Japan / USA / Europe (Export) / Default (Korea)
 //      reicast_anisotropic_filtering, reicast_analog_stick_deadzone, reicast_trigger_deadzone
+//      reicast_texture_filtering    default / nearest / linear (linear: also what the game draws unfiltered)
 //  - save states, the main RAM (cheats), and the AOT module's block count.
 // Folders: data = $VNBA_DATA_DIR, or <system>/dc. Backup RAM and EEPROM: <save>/reicast/<zip
 // name>.nvmem / .eeprom (or next to the zip when the save folder is the game's).
@@ -179,6 +180,7 @@ void readOptions(bool startup)
 	config::DSPEnabled = enabled("reicast_enable_dsp", false);
 	config::DelayFrameSwapping = enabled("reicast_delay_frame_swapping", false);
 	config::AnisotropicFiltering = choice("reicast_anisotropic_filtering", { "off", "2", "4", "8", "16" }, 0);
+	config::TextureFiltering = choice("reicast_texture_filtering", { "default", "nearest", "linear" }, 0);
 	if (startup) {
 		// these take effect when the game starts
 		config::ThreadedRendering = enabled("reicast_threaded_rendering", true);

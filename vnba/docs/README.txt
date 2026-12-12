@@ -32,5 +32,8 @@ REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3 or Vulkan
 GRAPHICS: OpenGL (default) or Vulkan. Choose it in Settings > Graphics; it applies the next time
 the program starts. If Vulkan is not available on the computer, the program uses OpenGL.
 
+Also in Settings > Video: "Smooth 2D images" (filters the logos and captions the game draws
+unfiltered) and "Show FPS" (counter in the top-left corner).
+
 GPL v2 license (it started from Flycast; the program is now the project's own code). Source code:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

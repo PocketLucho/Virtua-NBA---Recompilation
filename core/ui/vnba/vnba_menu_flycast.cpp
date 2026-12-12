@@ -94,7 +94,7 @@ public:
 		if (l.empty()) l = i18n::getCurrentLocale();
 		return l.rfind("es", 0) != 0;
 	}
-	bool hasRow(VnbaRow row) override { return row != VR_API || apis().size() > 1; }
+	bool hasRow(VnbaRow row) override { return row != VR_TEXFILTER && (row != VR_API || apis().size() > 1); }
 	int cheatCount() override { return (int)cheatList().size(); }
 	std::string cheatName(int i) override
 	{

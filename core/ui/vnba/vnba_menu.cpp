@@ -241,7 +241,7 @@ int rows(int p, Row *r)
 		add(VR_CONTINUE, K_ACTION); add(VR_RESET, K_ACTION); add(VR_SAVE, K_ACTION); add(VR_LOAD, K_ACTION);
 		add(VR_SLOT, K_CHOICE); add(VR_QUIT, K_ACTION); break;
 	case P_VIDEO:
-		add(VR_RES, K_CHOICE); add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
+		add(VR_RES, K_CHOICE); add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_TEXFILTER, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
 		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
 		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); add(VR_DSP, K_TOGGLE); break;
@@ -282,6 +282,7 @@ std::string rowLabel(const Row& r)
 	case VR_API: return T("Gráficos", "Graphics API");
 	case VR_VSYNC: return T("Sincronización vertical", "Vertical sync");
 	case VR_FULL: return T("Pantalla completa", "Fullscreen");
+	case VR_TEXFILTER: return T("Suavizar imágenes 2D", "Smooth 2D images");
 	case VR_FPS: return T("Mostrar FPS", "Show FPS");
 	case VR_VOL: return T("Volumen", "Volume");
 	case VR_LATENCY: return T("Latencia del audio", "Audio latency");
@@ -313,6 +314,7 @@ const char *rowHelp(const Row& r)
 	case VR_API: return T("Cambia el motor gráfico. Si uno da problemas en tu PC, prueba otro.", "Changes the graphics backend. If one misbehaves on your PC, try another.");
 	case VR_VSYNC: return T("Evita el desgarro de la imagen.", "Avoids screen tearing.");
 	case VR_FULL: return T("También con F11 o Alt+Intro.", "Also with F11 or Alt+Enter.");
+	case VR_TEXFILTER: return T("Filtra los logos, rótulos y demás imágenes planas que el juego dibuja sin suavizar.", "Filters the logos, captions and other flat images the game draws unfiltered.");
 	case VR_FPS: return T("Muestra los fotogramas por segundo en una esquina.", "Shows the frames per second in a corner.");
 	case VR_VOL: return T("Volumen general del juego.", "Overall game volume.");
 	case VR_DSP: return T("Los efectos del chip de sonido (como la reverberación), como en la recreativa.", "The sound chip's effects (such as reverb), as on the arcade machine.");
@@ -675,6 +677,38 @@ bool vnba_menu_render(VnbaMenuScreen scr, int width, int height)
 		p = r | g << 8 | b << 16 | a << 24;
 	}
 	return true;
+}
+
+bool vnba_menu_osd(const char *txt, int windowHeight, const uint32_t **px, int *w, int *h)
+{
+	static std::vector<u32> osd;
+	static std::string lastText;
+	static int lastH = -1, ow, oh;
+	const bool changed = txt != lastText || windowHeight != lastH;
+	if (changed) {
+		fonts_init();
+		// draw into the label's own canvas with the menu's primitives
+		u32 *saveC = C; const int saveW = CW, saveH = CH; const float saveS = S;
+		S = std::min(std::max(windowHeight, 16), 1080) / 720.0f;
+		const int fs = std::max(10, (int)(24 * S));
+		const float tw = text_w(F_BOLD, fs, txt, 0);
+		CW = ow = (int)(tw + 24 * S) + 2;
+		CH = oh = (int)(fs * 1.5f + 8 * S) + 2;
+		osd.assign((size_t)ow * oh, 0);
+		C = osd.data();
+		rrect(1, 1, ow - 2, oh - 2, 8 * S, kFrame, 0.8f);
+		text(F_BOLD, fs, ow / 2.f, (oh - fs * 1.2f) / 2, txt, kGold, 1, 1, 0);
+		for (u32& p : osd) {
+			u32 a = p >> 24;
+			if (a == 0 || a == 255) continue;
+			u32 r = std::min(255u, (p & 255) * 255 / a), g = std::min(255u, ((p >> 8) & 255) * 255 / a), b = std::min(255u, ((p >> 16) & 255) * 255 / a);
+			p = r | g << 8 | b << 16 | a << 24;
+		}
+		C = saveC; CW = saveW; CH = saveH; S = saveS;
+		lastText = txt; lastH = windowHeight;
+	}
+	*px = osd.data(); *w = ow; *h = oh;
+	return changed;
 }
 
 const uint32_t *vnba_menu_pixels(int *w, int *h)

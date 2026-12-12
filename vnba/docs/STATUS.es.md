@@ -24,6 +24,15 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-12, tarde) — suavizar imágenes 2D y contador de FPS
+
+- **Suavizar imágenes 2D** (Ajustes > Vídeo, `smooth_2d`, se aplica al momento): fuerza el filtrado bilineal en las
+  texturas que el juego pide sin filtrar (`config::TextureFiltering = 2`, opción `reicast_texture_filtering`), también
+  en las paletizadas. En la demo son unas decenas de polígonos translúcidos 2D por fotograma (logos, rótulos) frente a
+  miles filtrados. OpenGL y Vulkan.
+- **Mostrar FPS** (`show_fps`): fotogramas del juego por segundo (medidos cada medio segundo) en una etiqueta en la
+  esquina superior izquierda, dibujada con la fuente de los menús (`vnba_menu_osd`). OpenGL y Vulkan.
+
 ## Novedades (2026-12-12) — opción gráfica Vulkan
 
 - **Renderizador propio en Vulkan 1.3** (`core/vnba/render/vnba_vk.cpp`): el mismo que el de OpenGL paso a paso

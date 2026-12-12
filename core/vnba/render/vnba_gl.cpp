@@ -538,7 +538,9 @@ class VnbaGLRenderer final : public Renderer
 			mode = t->type == TextureType::_8 ? 2 : 1;	// palette indices: looked up in the shader
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, t->gpuId);
-			const bool linear = pp.tsp.FilterMode != 0 && mode == 1;
+			// the game's filter, or the option (2: also the images it draws unfiltered, 1: none)
+			const bool filtered = config::TextureFiltering == 2 || (config::TextureFiltering == 0 && pp.tsp.FilterMode != 0);
+			const bool linear = filtered && mode == 1;
 			const bool mip = t->mipmapped && mode == 1;
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? (mip ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR) : GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
@@ -549,7 +551,7 @@ class VnbaGLRenderer final : public Renderer
 			if (maxAnisotropy > 1.f)	// the frontend's anisotropic filtering option
 				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY,
 						linear && config::AnisotropicFiltering > 1 ? std::min<float>(config::AnisotropicFiltering, maxAnisotropy) : 1.f);
-			glUniform1i(u.palBilinear, pp.tsp.FilterMode != 0);
+			glUniform1i(u.palBilinear, filtered);
 			glUniform2i(u.clampUV, pp.tsp.ClampU, pp.tsp.ClampV);
 			if (mode == 2)
 				glUniform1i(u.palOffset, pp.tcw.PixelFmt == PixelPal4 ? (pp.tcw.PalSelect << 4) : ((pp.tcw.PalSelect >> 4) << 8));

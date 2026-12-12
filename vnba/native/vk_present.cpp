@@ -45,17 +45,21 @@ struct Slot {
 	VkFence fence;
 	VkSemaphore acquired;
 	VkDescriptorPool dpool;
-	Mem staging;
+	Mem staging[2];		// menu, label
 	bool submitted = false;
 };
 constexpr int kSlots = 2;
 Slot slots[kSlots];
 int cur;
 
-Mem menuImg;
-VkImageView menuView;
-int menuW, menuH;
-VkImageLayout menuLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+// pictures drawn by the CPU: the menu canvas and the corner label
+struct Canvas {
+	Mem img;
+	VkImageView view = VK_NULL_HANDLE;
+	int w = 0, h = 0;
+	VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+Canvas menuC, osdC;
 Mem shotBuf;
 
 struct QuadPC { float dst[4], src[4], col[4], texel[2], pad[2]; };
@@ -258,14 +262,19 @@ bool createSwapchain()
 	return true;
 }
 
-bool ensureMenuImage(int w, int h)
+void freeCanvas(Canvas& c)
 {
-	if (menuImg.img && menuW == w && menuH == h)
+	if (c.view) fn.vkDestroyImageView(device, c.view, nullptr);
+	freeMem(c.img);
+	c = Canvas();
+}
+
+bool ensureCanvas(Canvas& cv, int w, int h)
+{
+	if (cv.img.img && cv.w == w && cv.h == h)
 		return true;
 	fn.vkDeviceWaitIdle(device);
-	if (menuView) fn.vkDestroyImageView(device, menuView, nullptr);
-	menuView = VK_NULL_HANDLE;
-	freeMem(menuImg);
+	freeCanvas(cv);
 	VkImageCreateInfo ii { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
 	ii.imageType = VK_IMAGE_TYPE_2D;
 	ii.format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -274,24 +283,40 @@ bool ensureMenuImage(int w, int h)
 	ii.samples = VK_SAMPLE_COUNT_1_BIT;
 	ii.tiling = VK_IMAGE_TILING_OPTIMAL;
 	ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-	if (fn.vkCreateImage(device, &ii, nullptr, &menuImg.img) != VK_SUCCESS)
+	if (fn.vkCreateImage(device, &ii, nullptr, &cv.img.img) != VK_SUCCESS)
 		return false;
 	VkMemoryRequirements req;
-	fn.vkGetImageMemoryRequirements(device, menuImg.img, &req);
+	fn.vkGetImageMemoryRequirements(device, cv.img.img, &req);
 	VkMemoryAllocateInfo ai { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
 	ai.allocationSize = req.size;
 	ai.memoryTypeIndex = memType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-	fn.vkAllocateMemory(device, &ai, nullptr, &menuImg.mem);
-	fn.vkBindImageMemory(device, menuImg.img, menuImg.mem, 0);
+	fn.vkAllocateMemory(device, &ai, nullptr, &cv.img.mem);
+	fn.vkBindImageMemory(device, cv.img.img, cv.img.mem, 0);
 	VkImageViewCreateInfo vi { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-	vi.image = menuImg.img;
+	vi.image = cv.img.img;
 	vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
 	vi.format = VK_FORMAT_R8G8B8A8_UNORM;
 	vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	fn.vkCreateImageView(device, &vi, nullptr, &menuView);
-	menuW = w; menuH = h;
-	menuLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	fn.vkCreateImageView(device, &vi, nullptr, &cv.view);
+	cv.w = w; cv.h = h;
+	cv.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	return true;
+}
+
+void uploadCanvas(VkCommandBuffer c, Mem& staging, Canvas& cv, const uint32_t *px, int w, int h)
+{
+	if (!px || w <= 0 || h <= 0 || !ensureCanvas(cv, w, h))
+		return;
+	const VkDeviceSize size = (VkDeviceSize)w * h * 4;
+	if (staging.size < size) { freeMem(staging); hostBuffer(staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); }
+	memcpy(staging.map, px, size);
+	barrier(c, cv.img.img, cv.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	VkBufferImageCopy rg {};
+	rg.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+	rg.imageExtent = { (uint32_t)w, (uint32_t)h, 1 };
+	fn.vkCmdCopyBufferToImage(c, staging.buf, cv.img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+	barrier(c, cv.img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	cv.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
 VkDescriptorSet imageSet(Slot& s, VkImageView view)
@@ -516,19 +541,9 @@ void present(const Frame& f)
 	bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 	fn.vkBeginCommandBuffer(c, &bi);
 
-	// the menu canvas
-	if (f.menu && f.menuPixels && f.menuW > 0 && f.menuH > 0 && ensureMenuImage(f.menuW, f.menuH)) {
-		const VkDeviceSize size = (VkDeviceSize)f.menuW * f.menuH * 4;
-		if (s.staging.size < size) { freeMem(s.staging); hostBuffer(s.staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); }
-		memcpy(s.staging.map, f.menuPixels, size);
-		barrier(c, menuImg.img, menuLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-		VkBufferImageCopy rg {};
-		rg.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-		rg.imageExtent = { (uint32_t)f.menuW, (uint32_t)f.menuH, 1 };
-		fn.vkCmdCopyBufferToImage(c, s.staging.buf, menuImg.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
-		barrier(c, menuImg.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-		menuLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	}
+	// the menu canvas and the label, when they changed
+	if (f.menu) uploadCanvas(c, s.staging[0], menuC, f.menuPixels, f.menuW, f.menuH);
+	if (f.osd) uploadCanvas(c, s.staging[1], osdC, f.osdPixels, f.osdW, f.osdH);
 
 	VkImage img = swapImages[index];
 	barrier(c, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -567,15 +582,21 @@ void present(const Frame& f)
 			fn.vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pColor);
 			quad(c, full, 0, 0, 1, 1, col);
 		}
-		if (menuView && menuLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+		if (menuC.view && menuC.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
 			fn.vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pMenu);
-			VkDescriptorSet set = imageSet(s, menuView);
+			VkDescriptorSet set = imageSet(s, menuC.view);
 			fn.vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
 			quad(c, full, 0, 1, 1, 0, nullptr);	// canvas rows go top to bottom
 			const float col[4] = { 1.f, 0.63f, 0.24f, f.pulseAlpha };
 			fn.vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pColor);
 			quad(c, f.pulseRect, 0, 0, 1, 1, col);
 		}
+	}
+	if (f.osd && osdC.view && osdC.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+		fn.vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pMenu);
+		VkDescriptorSet set = imageSet(s, osdC.view);
+		fn.vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+		quad(c, f.osdRect, 0, 1, 1, 0, nullptr);	// rows top to bottom
 	}
 	fn.vkCmdEndRendering(c);
 
@@ -633,11 +654,12 @@ void shutdown()
 	if (!device) return;
 	fn.vkDeviceWaitIdle(device);
 	vnba_vk_set_host(nullptr);
-	if (menuView) fn.vkDestroyImageView(device, menuView, nullptr);
-	freeMem(menuImg);
+	freeCanvas(menuC);
+	freeCanvas(osdC);
 	freeMem(shotBuf);
 	for (Slot& s : slots) {
-		freeMem(s.staging);
+		freeMem(s.staging[0]);
+		freeMem(s.staging[1]);
 		fn.vkDestroyDescriptorPool(device, s.dpool, nullptr);
 		fn.vkDestroySemaphore(device, s.acquired, nullptr);
 		fn.vkDestroyFence(device, s.fence, nullptr);

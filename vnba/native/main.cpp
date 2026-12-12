@@ -377,6 +377,7 @@ static std::map<std::string, std::string> coreOptions()
 	o["reicast_region"] = kRegionOpt[std::clamp(cfg.geti("region", 1), 0, 3)];
 	o["reicast_threaded_rendering"] = getenv("VNBA_SYNC_RENDER") ? "disabled" : "enabled";	// tests: deterministic frames
 	o["reicast_anisotropic_filtering"] = "4";
+	o["reicast_texture_filtering"] = cfg.getb("smooth_2d", false) ? "linear" : "default";	// "Smooth 2D images"
 	o["reicast_enable_rttb"] = "disabled";
 	o["reicast_enable_dsp"] = cfg.getb("dsp", true) ? "enabled" : "disabled";	// the sound chip's effects
 	return o;
@@ -521,7 +522,7 @@ public:
 		return l.rfind("es", 0) != 0;
 	}
 	// one renderer (the project's own, always sorting per pixel): no API or sorting choice
-	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_FPS && row != VR_SORT; }
+	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_SORT; }
 	int cheatCount() override { return (int)std::size(kCheats); }
 	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
 	std::string value(VnbaRow row) override
@@ -559,6 +560,8 @@ public:
 		case VR_WIDE: return cfg.getb("widescreen", true);
 		case VR_DSP: return cfg.getb("dsp", true);
 		case VR_FXAA: return cfg.getb("fxaa", false);
+		case VR_TEXFILTER: return cfg.getb("smooth_2d", false);
+		case VR_FPS: return cfg.getb("show_fps", false);
 		case VR_SORT: return cfg.getb("per_pixel", true);
 		case VR_VSYNC: return cfg.getb("vsync", true);
 		case VR_FULL: return (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -586,6 +589,8 @@ public:
 			applyWidescreenEnv(); optionsChanged = true;
 			break;
 		case VR_FXAA: cfg.set("fxaa", onOff(cfg.getb("fxaa", false))); break;
+		case VR_TEXFILTER: cfg.set("smooth_2d", onOff(cfg.getb("smooth_2d", false))); optionsChanged = true; break;
+		case VR_FPS: cfg.set("show_fps", onOff(cfg.getb("show_fps", false))); break;
 		case VR_SORT:
 			cfg.set("per_pixel", onOff(cfg.getb("per_pixel", true)));
 			msg = T("Se aplica la próxima vez que abras el programa", "Applies the next time the program starts");
@@ -897,6 +902,27 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			if (menuAt > 0 && gameFrames == menuAt) { menuOpen = true; vnba_menu_reset(); }
 		}
 
+		// FPS counter: game frames per second, measured over half a second
+		static int fpsFrames = 0;
+		static Uint64 fpsStart = SDL_GetPerformanceCounter();
+		static char fpsText[32] = "";
+		if (runFrame) fpsFrames++;
+		{
+			const Uint64 now = SDL_GetPerformanceCounter();
+			if (now - fpsStart >= freq / 2) {
+				snprintf(fpsText, sizeof(fpsText), "%.0f FPS", fpsFrames * freq / (double)(now - fpsStart));
+				fpsFrames = 0;
+				fpsStart = now;
+			}
+		}
+		const bool showFps = running && cfg.getb("show_fps", false) && fpsText[0];
+		// the label's rectangle (OpenGL NDC), top-left corner of the window
+		auto osdRect = [&](int dw, int dh, int ow, int oh, float r[4]) {
+			const float m = std::max(8.f, dh / 60.f);
+			r[0] = -1 + 2 * m / dw; r[3] = 1 - 2 * m / dh;
+			r[2] = r[0] + 2.f * ow / dw; r[1] = r[3] - 2.f * oh / dh;
+		};
+
 		// present
 		const float aspect = cfg.getb("widescreen", true) ? 16.f / 9.f : 4.f / 3.f;
 		auto gameRect = [&](int dw, int dh, float r[4]) {
@@ -921,6 +947,12 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 				f.pulseRect[0] = box[0] / cw * 2 - 1; f.pulseRect[1] = 1 - (box[1] + box[3]) / ch * 2;
 				f.pulseRect[2] = (box[0] + box[2]) / cw * 2 - 1; f.pulseRect[3] = 1 - box[1] / ch * 2;
 				f.pulseAlpha = 0.11f * pulse;
+			}
+			if (showFps && dw > 0 && dh > 0) {
+				const uint32_t *px;
+				if (vnba_menu_osd(fpsText, dh, &px, &f.osdW, &f.osdH)) f.osdPixels = px;
+				osdRect(dw, dh, f.osdW, f.osdH, f.osdRect);
+				f.osd = true;
 			}
 			f.screenshot = shotAt(++frame);
 			vkp::present(f);
@@ -975,6 +1007,35 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 				glUseProgram(progColor);
 				glUniform4f(glGetUniformLocation(progColor, "col"), 1.f, 0.63f, 0.24f, 0.11f * pulse);
 				quad(progColor, box[0] / cw * 2 - 1, 1 - (box[1] + box[3]) / ch * 2, (box[0] + box[2]) / cw * 2 - 1, 1 - box[1] / ch * 2, 0, 0, 1, 1);
+				glDisable(GL_BLEND);
+			}
+			if (showFps) {
+				static GLuint osdTex;
+				const uint32_t *px; int ow, oh;
+				if (!osdTex) {
+					glGenTextures(1, &osdTex);
+					glBindTexture(GL_TEXTURE_2D, osdTex);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, 0x2600 /* GL_NEAREST */);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, 0x2600 /* GL_NEAREST */);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				}
+				const bool changed = vnba_menu_osd(fpsText, dh, &px, &ow, &oh);
+				glActiveTexture(GL_TEXTURE0);
+				glBindTexture(GL_TEXTURE_2D, osdTex);
+				static bool uploaded;
+				if (changed || !uploaded) {
+					glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+					glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ow, oh, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+					uploaded = true;
+				}
+				float r[4]; osdRect(dw, dh, ow, oh, r);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				glUseProgram(progCopy);
+				glUniform1i(glGetUniformLocation(progCopy, "tex"), 0);
+				glUniform2f(glGetUniformLocation(progCopy, "uvMax"), 1.f, 1.f);
+				quad(progCopy, r[0], r[1], r[2], r[3], 0, 1, 1, 0);	// rows top to bottom
 				glDisable(GL_BLEND);
 			}
 			const std::string shot = shotAt(++frame);

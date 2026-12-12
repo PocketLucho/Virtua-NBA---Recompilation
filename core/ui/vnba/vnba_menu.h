@@ -14,7 +14,7 @@ enum class VnbaMenuScreen { Launcher, Pause };
 // Menu rows. The host gives their values and acts on them.
 enum VnbaRow {
 	VR_CONTINUE, VR_RESET, VR_SAVE, VR_LOAD, VR_SLOT, VR_QUIT,
-	VR_RES, VR_WIDE, VR_FXAA, VR_SORT, VR_API, VR_VSYNC, VR_FULL, VR_FPS,
+	VR_RES, VR_WIDE, VR_FXAA, VR_TEXFILTER, VR_SORT, VR_API, VR_VSYNC, VR_FULL, VR_FPS,
 	VR_VOL, VR_LATENCY, VR_DSP, VR_CHEAT, VR_NOCHEATS,
 	VR_REGION, VR_LANG, VR_SHOWL, VR_ADVANCED,
 };
@@ -61,6 +61,9 @@ void vnba_menu_key(VnbaMenuScreen screen, VnbaKey key);
 bool vnba_menu_render(VnbaMenuScreen screen, int width, int height);
 const uint32_t *vnba_menu_pixels(int *w, int *h);	// RGBA8, straight alpha
 void vnba_menu_selection(float box[4]);	// selected item (canvas pixels), for the pulse drawn by the host
+// A small label for a corner of the screen (FPS counter): drawn when the text or the window height
+// changed (returns true then), RGBA8 straight alpha in *px (w x h).
+bool vnba_menu_osd(const char *text, int windowHeight, const uint32_t **px, int *w, int *h);
 
 // Flycast host (current program)
 void vnba_menu_frame(VnbaMenuScreen screen);	// called from gui_display_ui() inside an ImGui frame

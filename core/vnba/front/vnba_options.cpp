@@ -33,6 +33,7 @@ Option<bool> EmulateFramebuffer("", false);
 Option<bool> RenderToTextureBuffer("", false);
 Option<bool> UseMipmaps("", true);
 Option<int> AnisotropicFiltering("", 0);
+Option<int> TextureFiltering("", 0);	// 0 the game's, 1 nearest, 2 linear (also what it draws unfiltered)
 Option<int64_t> PixelBufferSize("", 512_MB);
 IntOption TextureUpscale("", 1);
 Option<bool> DumpTextures("", false);

@@ -776,7 +776,9 @@ class VnbaVkRenderer final : public Renderer
 		set = textureSet(dummy.view, sampler(false, false, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT, 0, false));
 		if (t && im) {
 			mode = t->type == TextureType::_8 ? 2 : 1;
-			const bool linear = pp.tsp.FilterMode != 0 && mode == 1;
+			// the game's filter, or the option (2: also the images it draws unfiltered, 1: none)
+			const bool filtered = config::TextureFiltering == 2 || (config::TextureFiltering == 0 && pp.tsp.FilterMode != 0);
+			const bool linear = filtered && mode == 1;
 			const bool mip = t->mipmapped && mode == 1 && linear;
 			auto wrap = [](u32 clamp, u32 flip) {
 				return clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : flip ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -784,7 +786,7 @@ class VnbaVkRenderer final : public Renderer
 			const bool aniso = linear && config::AnisotropicFiltering > 1;
 			set = textureSet(im->view, sampler(linear, mip, wrap(pp.tsp.ClampU, pp.tsp.FlipU), wrap(pp.tsp.ClampV, pp.tsp.FlipV),
 					mip ? pp.tsp.MipMapD : 0, aniso));
-			if (pp.tsp.FilterMode != 0) pc.flags |= 1 << 2;
+			if (filtered) pc.flags |= 1 << 2;
 			if (pp.tsp.ClampU) pc.flags |= 1 << 3;
 			if (pp.tsp.ClampV) pc.flags |= 1 << 4;
 			if (mode == 2)

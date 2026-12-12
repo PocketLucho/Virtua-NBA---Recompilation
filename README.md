@@ -39,6 +39,7 @@ The recompiled code is generated on your PC from your own ROM (see below).
 * **Native 16:9**: the game camera renders the real wide view (no culled players at the edges) while the HUD
   keeps its 4:3 proportions; 2D screens are pillarboxed with stretched edge pixels.
 * FXAA antialiasing on top of supersampling (internal resolution).
+* Smooth 2D images (bilinear filtering for the logos and captions the game draws unfiltered) and an FPS counter.
 * Graphics API: OpenGL 4.3 or Vulkan 1.3 (Settings > Graphics; falls back to OpenGL if Vulkan is missing).
 * Built-in cheats: infinite game clock, infinite shot clock.
 * Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Game, Video, Audio, Cheats and

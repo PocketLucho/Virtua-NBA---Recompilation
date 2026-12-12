@@ -18,6 +18,10 @@ struct Frame {
 	int menuW = 0, menuH = 0;
 	float pulseRect[4];	// the selected item's highlight, OpenGL NDC
 	float pulseAlpha = 0.f;
+	bool osd = false;		// a label in a corner (FPS)
+	const uint32_t *osdPixels = nullptr;	// new label (RGBA), null = unchanged
+	int osdW = 0, osdH = 0;
+	float osdRect[4];		// OpenGL NDC
 	std::string screenshot;	// write the window to this .ppm
 };
 
