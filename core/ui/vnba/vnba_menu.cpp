@@ -102,10 +102,12 @@ void ring(float cx, float cy, float r, float th, Col c, float a)	// circle outli
 		if (cov > 0) blend(x, y, c, cov * a);
 	}
 }
-void tri(float cx, float cy, float r, int dir, Col c, float a)	// triangle pointing left (-1) / right (+1)
+// triangle pointing left (-1) / right (+1); vertical: up (-1) / down (+1)
+void tri(float cx, float cy, float r, int dir, Col c, float a, bool vertical = false)
 {
 	for (int y = (int)(cy - r) - 1; y <= (int)(cy + r) + 1; y++) for (int x = (int)(cx - r) - 1; x <= (int)(cx + r) + 1; x++) {
 		float py = y + 0.5f - cy, px = (x + 0.5f - cx) * dir;
+		if (vertical) { px = (y + 0.5f - cy) * dir; py = x + 0.5f - cx; }
 		float w = (r - px) * 0.5f;
 		if (px < -r * 0.8f - 0.5f || px > r + 0.5f) continue;
 		float cov = std::min(std::min(w - std::fabs(py) + 0.5f, px + r * 0.8f + 0.5f), 1.f);
@@ -224,12 +226,12 @@ std::string toastMsg; double toastUntil;
 float selBox[4];	// selected item in canvas coordinates: pulsed by the host every frame
 std::string lastSig;
 
-enum { P_GAME, P_VIDEO, P_AUDIO, P_CHEATS, P_SYSTEM, P_N };
-enum { K_ACTION, K_CHOICE, K_TOGGLE, K_SLIDER, K_INFO };
+enum { P_GAME, P_VIDEO, P_AUDIO, P_CONTROLS, P_CHEATS, P_SYSTEM, P_N };
+enum { K_ACTION, K_CHOICE, K_TOGGLE, K_SLIDER, K_INFO, K_BIND };
 struct Row { int id, kind, arg; };
 
 int firstPage() { return screen == VnbaMenuScreen::Pause ? P_GAME : P_VIDEO; }
-bool pageShown(int p) { return p >= firstPage() && (p != P_CHEATS || screen == VnbaMenuScreen::Pause); }	// no game loaded in the launcher
+bool pageShown(int p) { return p >= firstPage() && (p != P_CHEATS || screen == VnbaMenuScreen::Pause) && (p != P_CONTROLS || host->bindCount() > 0); }	// no game loaded in the launcher
 int stepPage(int p, int d) { do p = (p + d + P_N) % P_N; while (!pageShown(p)); return p; }
 
 int rows(int p, Row *r)
@@ -245,6 +247,10 @@ int rows(int p, Row *r)
 		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
 		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); add(VR_DSP, K_TOGGLE); break;
+	case P_CONTROLS:
+		for (int i = 0; i < host->bindCount() && n < 15; i++) add(VR_BIND, K_BIND, i);
+		add(VR_BINDRESET, K_ACTION);
+		break;
 	case P_CHEATS:
 		for (int i = 0; i < host->cheatCount() && n < 9; i++) add(VR_CHEAT, K_TOGGLE, i);
 		if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
@@ -262,6 +268,7 @@ const char *pageName(int p)
 	case P_GAME: return T("PARTIDA", "GAME");
 	case P_VIDEO: return T("VÍDEO", "VIDEO");
 	case P_AUDIO: return "AUDIO";
+	case P_CONTROLS: return T("CONTROLES", "CONTROLS");
 	case P_CHEATS: return T("TRUCOS", "CHEATS");
 	default: return T("SISTEMA", "SYSTEM");
 	}
@@ -288,6 +295,8 @@ std::string rowLabel(const Row& r)
 	case VR_LATENCY: return T("Latencia del audio", "Audio latency");
 	case VR_DSP: return T("Efectos de sonido (DSP)", "Sound effects (DSP)");
 	case VR_CHEAT: return host->cheatName(r.arg);
+	case VR_BIND: return host->bindName(r.arg);
+	case VR_BINDRESET: return T("Restablecer los controles", "Restore default controls");
 	case VR_NOCHEATS: return T("No hay trucos para este juego", "No cheats for this game");
 	case VR_REGION: return T("País / región", "Country / region");
 	case VR_LANG: return "Idioma / Language";
@@ -321,6 +330,8 @@ const char *rowHelp(const Row& r)
 	case VR_LATENCY: return T("Más bajo = sonido más inmediato; súbelo si se oyen cortes.", "Lower = more immediate sound; raise it if the sound crackles.");
 	case VR_CHEAT: return T("Se aplica al momento. Los trucos se desactivan al jugar online.", "Applies immediately. Cheats are disabled when playing online.");
 	case VR_NOCHEATS: return "";
+	case VR_BIND: return T("Intro o A y pulsa la tecla o el botón nuevo (Esc cancela). La cruceta y el stick siguen moviendo.", "Enter or A, then press the new key or button (Esc cancels). The d-pad and stick still move.");
+	case VR_BINDRESET: return T("Vuelve a Z X C V, Intro, 5 y las flechas; en el mando A B X Y, Start y Back.", "Back to Z X C V, Enter, 5 and the arrows; on the gamepad A B X Y, Start and Back.");
 	case VR_REGION: return pause ? T("Textos y avisos del país. Cambiarlo reinicia la partida.", "The country's texts and notices. Changing it resets the game.")
 	                            : T("Textos y avisos del país que muestra el juego.", "The country's texts and notices shown by the game.");
 	case VR_LANG: return T("Idioma de los menús de este programa.", "Language of this program's menus.");
@@ -352,7 +363,7 @@ void key(int k)
 		else if (k == VNK_BACK) launchSel = 2;
 		return;
 	}
-	Row r[12]; int n = rows(page, r);
+	Row r[16]; int n = rows(page, r);
 	sel = std::clamp(sel, 0, n - 1);
 	switch (k) {
 	case VNK_UP: sel = (sel + n - 1) % n; break;
@@ -361,7 +372,7 @@ void key(int k)
 		page = stepPage(page, k == VNK_NEXT ? 1 : -1); sel = 0;
 		break;
 	case VNK_LEFT: case VNK_RIGHT:
-		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO) key(k == VNK_LEFT ? VNK_PREV : VNK_NEXT);
+		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO || r[sel].kind == K_BIND) key(k == VNK_LEFT ? VNK_PREV : VNK_NEXT);
 		else change(r[sel], k == VNK_LEFT ? -1 : 1);
 		break;
 	case VNK_OK:
@@ -570,11 +581,16 @@ void drawPages(double t)
 	}
 	hline(px + 36 * S, px + pw - 36 * S, ty + 46 * S, kHolo, 0.25f);
 	// rows
-	Row r[12]; int n = rows(page, r); sel = std::clamp(sel, 0, n - 1);
+	Row r[16]; int n = rows(page, r); sel = std::clamp(sel, 0, n - 1);
 	float rh = n > 7 ? 46 * S : 54 * S;
 	float ry = ty + 62 * S, rx0 = px + 36 * S, rx1 = px + pw - 36 * S;
 	int fsz = (int)((n > 7 ? 28 : 31) * S);
-	for (int i = 0; i < n; i++, ry += rh) {
+	// more rows than fit: a window that follows the selection, with arrows at the ends
+	const int fits = std::max(1, (int)((py + ph - 70 * S - ry) / rh));
+	const int first = n > fits ? std::clamp(sel - fits / 2, 0, n - fits) : 0, last = std::min(n, first + fits);
+	if (first > 0) tri(px + pw / 2, ry - 8 * S, 8 * S, -1, kDim, 0.8f, true);
+	if (last < n) tri(px + pw / 2, ry + fits * rh - 2 * S, 8 * S, 1, kDim, 0.8f, true);
+	for (int i = first; i < last; i++, ry += rh) {
 		bool s = i == sel && r[i].kind != K_INFO;
 		if (s) { rrect_h(rx0, ry, rx1 - rx0, rh - 6 * S, 10 * S, kHolo, 0.16f, kHolo, 0.04f); rrect(rx0, ry + 8 * S, 5 * S, rh - 22 * S, 2.5f * S, kGold, 1);
 		         selBox[0] = rx0 + 6 * S; selBox[1] = ry; selBox[2] = rx1 - rx0 - 6 * S; selBox[3] = rh - 6 * S; }
@@ -590,6 +606,8 @@ void drawPages(double t)
 		}
 		else if (r[i].kind == K_TOGGLE) drawSwitch(rx1 - 16 * S, vy - 17 * S, host->toggled((VnbaRow)r[i].id, r[i].arg));
 		else if (r[i].kind == K_SLIDER) drawSlider(rx1 - 16 * S, vy - 17 * S, host->slider((VnbaRow)r[i].id), 100, s, "%");
+		else if (r[i].kind == K_BIND)
+			text(F_BOLD, (int)(fsz * 0.95f), rx1 - 24 * S, vy - fsz * 0.54f, host->bindValue(r[i].arg).c_str(), s ? kGold : kText, 1, 2, 0);
 		else if (r[i].kind == K_ACTION && s) tri(rx1 - 30 * S, vy, 10 * S, 1, kGold, 0.75f + 0.25f * std::sin((float)t * 4));
 	}
 	// help for the selected row
@@ -608,9 +626,10 @@ std::string signature(int w, int h)
 		sig += st.rom + std::to_string(st.blocks) + st.graphics + st.gamepad;
 	}
 	else {
-		Row r[12]; int n = rows(page, r);
+		Row r[16]; int n = rows(page, r);
 		for (int i = 0; i < n; i++) {
 			sig += "|" + std::to_string(r[i].id);
+			if (r[i].kind == K_BIND) sig += host->bindValue(r[i].arg);
 			if (r[i].kind == K_CHOICE) sig += host->value((VnbaRow)r[i].id);
 			if (r[i].kind == K_TOGGLE) sig += host->toggled((VnbaRow)r[i].id, r[i].arg) ? "1" : "0";
 			if (r[i].kind == K_SLIDER) sig += std::to_string(host->slider((VnbaRow)r[i].id));

@@ -338,23 +338,119 @@ static uint16_t readPad()
 	bit(RETRO_DEVICE_ID_JOYPAD_R2, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000);
 	return b;
 }
+// ---- reassignable game inputs (Settings > Controls): one key and one gamepad button each,
+// vnba.ini key_<id> (SDL scancode) and pad_<id> (SDL button, or 100 + axis for the triggers)
+struct Bind { const char *id, *es, *en; int joy; int key, pad; };
+static const Bind kBinds[] = {
+	{ "b1", "Botón 1", "Button 1", RETRO_DEVICE_ID_JOYPAD_B, SDL_SCANCODE_Z, SDL_CONTROLLER_BUTTON_A },
+	{ "b2", "Botón 2", "Button 2", RETRO_DEVICE_ID_JOYPAD_A, SDL_SCANCODE_X, SDL_CONTROLLER_BUTTON_B },
+	{ "b3", "Botón 3", "Button 3", RETRO_DEVICE_ID_JOYPAD_Y, SDL_SCANCODE_C, SDL_CONTROLLER_BUTTON_X },
+	{ "b4", "Botón 4", "Button 4", RETRO_DEVICE_ID_JOYPAD_X, SDL_SCANCODE_V, SDL_CONTROLLER_BUTTON_Y },
+	{ "start", "Start", "Start", RETRO_DEVICE_ID_JOYPAD_START, SDL_SCANCODE_RETURN, SDL_CONTROLLER_BUTTON_START },
+	{ "coin", "Moneda", "Coin", RETRO_DEVICE_ID_JOYPAD_SELECT, SDL_SCANCODE_5, SDL_CONTROLLER_BUTTON_BACK },
+	{ "up", "Arriba", "Up", RETRO_DEVICE_ID_JOYPAD_UP, SDL_SCANCODE_UP, SDL_CONTROLLER_BUTTON_DPAD_UP },
+	{ "down", "Abajo", "Down", RETRO_DEVICE_ID_JOYPAD_DOWN, SDL_SCANCODE_DOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN },
+	{ "left", "Izquierda", "Left", RETRO_DEVICE_ID_JOYPAD_LEFT, SDL_SCANCODE_LEFT, SDL_CONTROLLER_BUTTON_DPAD_LEFT },
+	{ "right", "Derecha", "Right", RETRO_DEVICE_ID_JOYPAD_RIGHT, SDL_SCANCODE_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT },
+};
+constexpr int kNumBinds = (int)(sizeof(kBinds) / sizeof(kBinds[0]));
+constexpr int kNone = -1, kTrigger = 100;
+static int bindKey[kNumBinds], bindPad[kNumBinds];
+static int capturing = -1;	// waiting for a key or button for this input
+static Uint32 capturedAt;	// when the last one came (the menu ignores the pad briefly)
+
+static bool padPressed(int code)
+{
+	if (!pad || code == kNone) return false;
+	if (code >= kTrigger) return SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)(code - kTrigger)) > 16000;
+	return SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)code) != 0;
+}
+// the game's inputs from the gamepad, with the player's assignment (the left stick always moves)
+static uint16_t readPadGame()
+{
+	if (!pad) return 0;
+	uint16_t b = 0;
+	for (int i = 0; i < kNumBinds; i++)
+		if (padPressed(bindPad[i])) b |= 1 << kBinds[i].joy;
+	const int ax = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), ay = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+	if (ay < -16000) b |= 1 << RETRO_DEVICE_ID_JOYPAD_UP;
+	if (ay > 16000) b |= 1 << RETRO_DEVICE_ID_JOYPAD_DOWN;
+	if (ax < -16000) b |= 1 << RETRO_DEVICE_ID_JOYPAD_LEFT;
+	if (ax > 16000) b |= 1 << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+	return b;
+}
 static int keyToJoy(SDL_Scancode s)
 {
+	for (int i = 0; i < kNumBinds; i++)
+		if (bindKey[i] == (int)s) return kBinds[i].joy;
 	switch (s) {
-	case SDL_SCANCODE_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
-	case SDL_SCANCODE_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
-	case SDL_SCANCODE_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
-	case SDL_SCANCODE_RIGHT: return RETRO_DEVICE_ID_JOYPAD_RIGHT;
-	case SDL_SCANCODE_Z: return RETRO_DEVICE_ID_JOYPAD_B;	// button 1
-	case SDL_SCANCODE_X: return RETRO_DEVICE_ID_JOYPAD_A;	// button 2
-	case SDL_SCANCODE_C: return RETRO_DEVICE_ID_JOYPAD_Y;	// button 3
-	case SDL_SCANCODE_V: return RETRO_DEVICE_ID_JOYPAD_X;	// button 4
-	case SDL_SCANCODE_RETURN: return RETRO_DEVICE_ID_JOYPAD_START;
-	case SDL_SCANCODE_5: return RETRO_DEVICE_ID_JOYPAD_SELECT;	// coin
 	case SDL_SCANCODE_F2: return RETRO_DEVICE_ID_JOYPAD_L3;	// test
 	case SDL_SCANCODE_F3: return RETRO_DEVICE_ID_JOYPAD_R3;	// service
 	default: return -1;
 	}
+}
+static std::string padName(int code, bool en)
+{
+	if (code == kNone) return "-";
+	if (code == kTrigger + SDL_CONTROLLER_AXIS_TRIGGERLEFT) return "LT";
+	if (code == kTrigger + SDL_CONTROLLER_AXIS_TRIGGERRIGHT) return "RT";
+	switch (code) {
+	case SDL_CONTROLLER_BUTTON_A: return "A";
+	case SDL_CONTROLLER_BUTTON_B: return "B";
+	case SDL_CONTROLLER_BUTTON_X: return "X";
+	case SDL_CONTROLLER_BUTTON_Y: return "Y";
+	case SDL_CONTROLLER_BUTTON_BACK: return "Back";
+	case SDL_CONTROLLER_BUTTON_START: return "Start";
+	case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "L3";
+	case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "R3";
+	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return "LB";
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "RB";
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: return en ? "D-pad up" : "Cruceta arriba";
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return en ? "D-pad down" : "Cruceta abajo";
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return en ? "D-pad left" : "Cruceta izq.";
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return en ? "D-pad right" : "Cruceta der.";
+	default: return "#" + std::to_string(code);
+	}
+}
+static std::string keyName(int sc, bool en)
+{
+	if (sc == kNone) return "-";
+	switch (sc) {	// the names a Spanish keyboard user expects
+	case SDL_SCANCODE_RETURN: return en ? "Enter" : "Intro";
+	case SDL_SCANCODE_SPACE: return en ? "Space" : "Espacio";
+	case SDL_SCANCODE_UP: return en ? "Up" : "Arriba";
+	case SDL_SCANCODE_DOWN: return en ? "Down" : "Abajo";
+	case SDL_SCANCODE_LEFT: return en ? "Left" : "Izquierda";
+	case SDL_SCANCODE_RIGHT: return en ? "Right" : "Derecha";
+	default: break;
+	}
+	const char *n = SDL_GetKeyName(SDL_GetKeyFromScancode((SDL_Scancode)sc));
+	return n && *n ? n : "#" + std::to_string(sc);
+}
+static void loadBinds()
+{
+	for (int i = 0; i < kNumBinds; i++) {
+		bindKey[i] = cfg.geti(("key_" + std::string(kBinds[i].id)).c_str(), kBinds[i].key);
+		bindPad[i] = cfg.geti(("pad_" + std::string(kBinds[i].id)).c_str(), kBinds[i].pad);
+	}
+}
+static void saveBinds()
+{
+	for (int i = 0; i < kNumBinds; i++) {
+		cfg.set(("key_" + std::string(kBinds[i].id)).c_str(), bindKey[i]);
+		cfg.set(("pad_" + std::string(kBinds[i].id)).c_str(), bindPad[i]);
+	}
+	cfg.save();	// kept even if the program is closed abruptly
+}
+// give input i this key / button; an input that had it takes i's old one (swap)
+static void assign(int *table, int i, int code)
+{
+	for (int j = 0; j < kNumBinds; j++)
+		if (j != i && table[j] == code) table[j] = table[i];
+	table[i] = code;
+	saveBinds();
+	capturing = -1;
+	capturedAt = SDL_GetTicks();
 }
 
 // ============================================================ libretro callbacks
@@ -554,6 +650,13 @@ public:
 		}
 		return v;
 	}
+	int bindCount() override { return kNumBinds; }
+	std::string bindName(int i) override { return english() ? kBinds[i].en : kBinds[i].es; }
+	std::string bindValue(int i) override
+	{
+		if (i == capturing) return english() ? "Press a key or button..." : "Pulsa una tecla o botón...";
+		return keyName(bindKey[i], english()) + "  ·  " + padName(bindPad[i], english());
+	}
 	bool toggled(VnbaRow row, int arg) override
 	{
 		switch (row) {
@@ -578,6 +681,7 @@ public:
 		std::string msg;
 		switch (row) {
 		case VR_SLOT: cfg.set("slot", (cfg.geti("slot", 0) + fwd + 10) % 10); break;
+		case VR_BIND: if (!d) capturing = arg; break;	// the next key or button goes to this input
 		case VR_RES: {
 			int i = cfg.geti("res", 2), n = std::clamp(i + fwd, 0, 7);
 			if (!d && n == i) n = 0;
@@ -630,6 +734,11 @@ public:
 		switch (row) {
 		case VR_CONTINUE: resume(); break;
 		case VR_RESET: resetGame(); resume(); break;
+		case VR_BINDRESET:
+			for (int i = 0; i < kNumBinds; i++) { bindKey[i] = kBinds[i].key; bindPad[i] = kBinds[i].pad; }
+			saveBinds();
+			capturing = -1;
+			return T("Controles restablecidos", "Controls restored");
 		case VR_SAVE:
 			if (!saveState(cfg.geti("slot", 0))) return T("No se ha podido guardar", "Could not save");
 			resume();
@@ -689,6 +798,7 @@ int main(int argc, char **argv)
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
 	exeDir = findExeDir(argv[0]);
 	cfg.load(path("vnba.ini"));
+	loadBinds();
 	dataDir = path("data");
 	saveDir = path("data/saves");
 	mkdir_p(dataDir.c_str()); mkdir_p(saveDir.c_str());
@@ -828,6 +938,14 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			case SDL_KEYDOWN: case SDL_KEYUP: {
 				const SDL_Scancode sc = e.key.keysym.scancode;
 				const bool down = e.type == SDL_KEYDOWN;
+				if (capturing >= 0 && inMenu) {	// Settings > Controls: this key for the input (Esc cancels)
+					if (down && !e.key.repeat) {
+						if (sc == SDL_SCANCODE_ESCAPE) capturing = -1;
+						else if (sc != SDL_SCANCODE_TAB && sc != SDL_SCANCODE_F11 && sc != SDL_SCANCODE_F2 && sc != SDL_SCANCODE_F3)
+							assign(bindKey, capturing, sc);
+					}
+					break;
+				}
 				if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
 					setFullscreen((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0); break;
 				}
@@ -852,8 +970,18 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 				const int j = keyToJoy(sc);
 				if (j >= 0) { if (down) keyBits |= 1 << j; else keyBits &= ~(1 << j); }
 				break; }
+			case SDL_CONTROLLERAXISMOTION:	// a trigger for the input being assigned
+				if (capturing >= 0 && inMenu && e.caxis.value > 20000
+						&& (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT))
+					assign(bindPad, capturing, kTrigger + e.caxis.axis);
+				break;
 			case SDL_CONTROLLERBUTTONDOWN: {
 				const int b = e.cbutton.button;
+				if (capturing >= 0 && inMenu) {	// this button for the input (Guide cancels)
+					if (b == SDL_CONTROLLER_BUTTON_GUIDE) capturing = -1;
+					else assign(bindPad, capturing, b);
+					break;
+				}
 				const bool chord = b == SDL_CONTROLLER_BUTTON_START && pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
 				if (!inMenu && (b == SDL_CONTROLLER_BUTTON_GUIDE || chord)) { menuOpen = true; vnba_menu_reset(); break; }
 				if (inMenu) {
@@ -881,6 +1009,7 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		if (inMenu) {
 			int dir = (pb >> RETRO_DEVICE_ID_JOYPAD_UP & 1) ? 0 : (pb >> RETRO_DEVICE_ID_JOYPAD_DOWN & 1) ? 1
 					: (pb >> RETRO_DEVICE_ID_JOYPAD_LEFT & 1) ? 2 : (pb >> RETRO_DEVICE_ID_JOYPAD_RIGHT & 1) ? 3 : -1;
+			if (capturing >= 0 || capturedAt + 250 > SDL_GetTicks()) dir = lastDir = -1;	// assigning: no navigation
 			const Uint32 now = SDL_GetTicks();
 			if (dir != lastDir) { lastDir = dir; dpadRepeat = now + 350; if (dir >= 0) vnba_menu_key(screen, (VnbaKey)(VNK_UP + dir)); }
 			else if (dir >= 0 && now >= dpadRepeat) { dpadRepeat = now + 90; vnba_menu_key(screen, (VnbaKey)(VNK_UP + dir)); }
@@ -889,9 +1018,22 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			if (l2 && !lt) vnba_menu_key(screen, VNK_PREV);
 			if (r2 && !rt) vnba_menu_key(screen, VNK_NEXT);
 			lt = l2; rt = r2;
-			if (testKeys && testPos < strlen(testKeys) && --testWait <= 0) { testWait = 20; vnba_menu_key(screen, (VnbaKey)(testKeys[testPos++] - '0')); }
+			if (testKeys && testPos < strlen(testKeys) && --testWait <= 0) {
+				testWait = 20;
+				const char c = testKeys[testPos++];
+				if (c >= 'a' && c <= 'z') {	// tests: that letter key, pressed and released
+					SDL_Event ev {};
+					ev.type = SDL_KEYDOWN; ev.key.state = SDL_PRESSED;
+					ev.key.keysym.scancode = (SDL_Scancode)(SDL_SCANCODE_A + (c - 'a'));
+					SDL_PushEvent(&ev);
+					ev.type = SDL_KEYUP; ev.key.state = SDL_RELEASED;
+					SDL_PushEvent(&ev);
+				}
+				else vnba_menu_key(screen, (VnbaKey)(c - '0'));
+			}
 		}
-		padBits = inMenu ? 0 : (uint16_t)(keyBits | pb);
+		padBits = inMenu ? 0 : (uint16_t)(keyBits | readPadGame());
+		if (!inMenu) capturing = -1;
 
 		// run one frame of the game
 		const bool runFrame = running && !menuOpen && gameLoaded;

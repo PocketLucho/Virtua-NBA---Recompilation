@@ -36,5 +36,9 @@ abrir el programa. Si Vulkan no está disponible en el equipo, el programa usa O
 En Ajustes > Vídeo también: "Suavizar imágenes 2D" (filtra los logos y rótulos que el juego
 dibuja sin suavizar) y "Mostrar FPS" (contador en la esquina superior izquierda).
 
+CONTROLES: teclado Z X C V (botones 1-4), Intro (Start), 5 (moneda), flechas; mando A B X Y, Start,
+Back (moneda), cruceta o stick. Se cambian en Ajustes > Controles: elige la acción y pulsa la
+tecla o el botón nuevo (Esc cancela). "Restablecer los controles" vuelve a los de siempre.
+
 Licencia GPL v2 (nació de Flycast; hoy el programa es código propio del proyecto). Código fuente:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

@@ -35,5 +35,9 @@ the program starts. If Vulkan is not available on the computer, the program uses
 Also in Settings > Video: "Smooth 2D images" (filters the logos and captions the game draws
 unfiltered) and "Show FPS" (counter in the top-left corner).
 
+CONTROLS: keyboard Z X C V (buttons 1-4), Enter (Start), 5 (coin), arrows; gamepad A B X Y, Start,
+Back (coin), d-pad or stick. Change them in Settings > Controls: choose the input and press the
+new key or button (Esc cancels). "Restore default controls" goes back to the usual ones.
+
 GPL v2 license (it started from Flycast; the program is now the project's own code). Source code:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

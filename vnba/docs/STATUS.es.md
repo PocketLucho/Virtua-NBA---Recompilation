@@ -24,6 +24,16 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-12, noche) — reasignación de controles
+
+- Página **Ajustes > Controles** en el programa propio: botones 1-4, Start, Moneda y las cuatro direcciones, cada
+  uno con una tecla y un botón del mando (también LT/RT). Se elige la fila, se pulsa la tecla o el botón nuevo
+  (Esc o Guide cancela); si estaba en otra acción, se intercambian. Se guarda al momento en `vnba.ini`
+  (`key_<id>` = scancode SDL, `pad_<id>` = botón SDL o 100 + eje). El stick izquierdo siempre mueve; la navegación
+  de los menús no cambia. "Restablecer los controles" vuelve a los de siempre. Test y Service siguen en F2/F3.
+- El menú se desplaza cuando una página tiene más filas de las que caben (flechas ▲/▼).
+- Pruebas: `VNBA_MENU_KEYS` admite letras (pulsa esa tecla) para probar la asignación.
+
 ## Novedades (2026-12-12, tarde) — suavizar imágenes 2D y contador de FPS
 
 - **Suavizar imágenes 2D** (Ajustes > Vídeo, `smooth_2d`, se aplica al momento): fuerza el filtrado bilineal en las

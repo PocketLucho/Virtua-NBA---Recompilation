@@ -17,6 +17,7 @@ enum VnbaRow {
 	VR_RES, VR_WIDE, VR_FXAA, VR_TEXFILTER, VR_SORT, VR_API, VR_VSYNC, VR_FULL, VR_FPS,
 	VR_VOL, VR_LATENCY, VR_DSP, VR_CHEAT, VR_NOCHEATS,
 	VR_REGION, VR_LANG, VR_SHOWL, VR_ADVANCED,
+	VR_BIND, VR_BINDRESET,	// controls page: one row per game input (arg), restore defaults
 };
 
 // Navigation keys
@@ -38,6 +39,9 @@ public:
 	virtual bool hasRow(VnbaRow row) { return true; }	// e.g. no API choice when only one exists
 	virtual int cheatCount() = 0;
 	virtual std::string cheatName(int i) = 0;
+	virtual int bindCount() { return 0; }	// controls page: game inputs the player can reassign
+	virtual std::string bindName(int i) { return ""; }
+	virtual std::string bindValue(int i) { return ""; }	// "key · button", or a prompt while waiting for one
 	virtual std::string value(VnbaRow row) = 0;	// choice rows
 	virtual bool toggled(VnbaRow row, int arg) = 0;	// toggle rows (arg = cheat index)
 	virtual int slider(VnbaRow row) = 0;	// 0..100
