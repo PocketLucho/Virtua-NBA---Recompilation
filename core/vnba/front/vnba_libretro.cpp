@@ -735,3 +735,23 @@ extern "C" RETRO_API size_t retro_vnba_block_count()
 {
 	return aot_table_count();
 }
+
+// Online play (vnba/native/netplay.cpp): the emulation must be deterministic, so the CPU runs in
+// the frontend's thread (threaded rendering off) while a session lasts.
+extern "C" RETRO_API void retro_vnba_set_threaded(bool on)
+{
+	if (config::ThreadedRendering == on)
+		return;
+	if (firstRun) {
+		config::ThreadedRendering = on;
+		return;
+	}
+	std::lock_guard<std::mutex> _(serializationMutex);
+	try {
+		emu.stop();
+	} catch (const FlycastException& e) {
+		ERROR_LOG(COMMON, "%s", e.what());
+	}
+	config::ThreadedRendering = on;
+	emu.start();
+}

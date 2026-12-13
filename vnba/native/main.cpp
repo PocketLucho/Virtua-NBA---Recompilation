@@ -14,6 +14,10 @@
 #include "libretro.h"
 #include "ui/vnba/vnba_menu.h"
 #include "vk_present.h"
+#ifdef VNBA_NETPLAY
+#include "netplay.h"
+extern "C" void retro_vnba_set_threaded(bool on);
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -41,6 +45,7 @@
 static std::string exeDir;
 static std::string path(const std::string& rel) { return exeDir + "/" + rel; }
 static bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+static long long fileSize(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 ? (long long)st.st_size : 0; }
 
 struct Config
 {
@@ -151,6 +156,11 @@ struct Core
 
 static bool optionsChanged;
 static retro_hw_render_callback hw {};
+static uint16_t netIn[2];	// online: this frame's inputs of both players (0 = host)
+static bool netSession;		// an online session is running
+static bool netZero;		// online: no local input (the host's fresh start)
+static int editing = -1;	// online page: the text row being typed (VR_NET_ADDR / VR_NET_PORT)
+static std::string editBuf;
 static bool useVk;	// graphics option "Vulkan" (vk_present.cpp), OpenGL otherwise
 static bool gameLoaded, running;	// running = the game has been started from the launcher
 static std::string romPath;
@@ -520,9 +530,30 @@ static void videoCb(const void *data, unsigned w, unsigned h, size_t)
 static void inputPoll() {}
 static int16_t inputState(unsigned port, unsigned device, unsigned, unsigned id)
 {
+#ifdef VNBA_NETPLAY
+	if (device == RETRO_DEVICE_JOYPAD && (netplay::running() || netZero)) {	// online: both players, the same on both sides
+		const uint16_t b = port < 2 && !netZero ? netIn[port] : 0;
+		return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t)b : (b >> id) & 1;
+	}
+#endif
 	if (port != 0 || device != RETRO_DEVICE_JOYPAD || menuOpen) return 0;
 	if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)padBits;
 	return (padBits >> id) & 1;
+}
+
+// online: a hash of the main RAM, compared by both sides every few seconds
+static uint64_t ramHash()
+{
+	const uint8_t *p = (const uint8_t *)core.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+	const size_t n = core.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+	uint64_t h = 1469598103934665603ull;
+	if (p)
+		for (size_t i = 0; i + 8 <= n; i += 8) {
+			uint64_t w;
+			memcpy(&w, p + i, 8);
+			h = (h ^ w) * 1099511628211ull;
+		}
+	return h;
 }
 
 // ============================================================ game control
@@ -602,8 +633,8 @@ static void messageBox(const char *text)
 // ============================================================ menu host
 class NativeHost : public VnbaMenuHost
 {
-	std::string T(const char *es, const char *en) { return english() ? en : es; }
 public:
+	std::string T(const char *es, const char *en) { return english() ? en : es; }
 	bool english() override
 	{
 		std::string l = cfg.gets("lang", "");
@@ -646,10 +677,36 @@ public:
 			std::string l = cfg.gets("lang", "");
 			snprintf(v, sizeof(v), "%s", l.empty() ? "Auto" : l == "es" ? "Español" : "English");
 			break; }
+		case VR_NET_ADDR:
+			if (editing == VR_NET_ADDR) return editBuf + "_";
+			return cfg.gets("net_addr", "").empty() ? T("(escribe la IP)", "(type the IP)") : cfg.gets("net_addr", "");
+		case VR_NET_PORT:
+			if (editing == VR_NET_PORT) return editBuf + "_";
+			snprintf(v, sizeof(v), "%d", cfg.geti("net_port", 19713));
+			break;
+		case VR_NET_DELAY: snprintf(v, sizeof(v), "%d", std::clamp(cfg.geti("net_delay", 2), 1, 8)); break;
 		default: break;
 		}
 		return v;
 	}
+#ifdef VNBA_NETPLAY
+	bool netAvailable() override { return true; }
+	bool netActive() override { return netplay::active(); }
+	std::string netStatus() override
+	{
+		const int port = cfg.geti("net_port", netplay::kDefaultPort);
+		const std::string ips = netplay::localAddresses();
+		switch (netplay::phase()) {
+		case netplay::Phase::Off:
+			return T("Sin conexión", "Not connected") + (ips.empty() ? "" : T(" · tu IP local: ", " · your local IP: ") + ips);
+		case netplay::Phase::Waiting:
+			return T("Esperando jugador en el puerto ", "Waiting for a player on port ") + std::to_string(port)
+					+ (ips.empty() ? "" : " · IP: " + ips);
+		default:
+			return netplay::status(english());
+		}
+	}
+#endif
 	int bindCount() override { return kNumBinds; }
 	std::string bindName(int i) override { return english() ? kBinds[i].en : kBinds[i].es; }
 	std::string bindValue(int i) override
@@ -679,7 +736,19 @@ public:
 		int fwd = d ? d : 1;
 		auto onOff = [&](bool cur) { return d ? d > 0 : !cur; };
 		std::string msg;
+#ifdef VNBA_NETPLAY
+		if (netplay::active() && (row == VR_WIDE || row == VR_REGION || row == VR_CHEAT))	// would desync the two games
+			return T("No disponible en una partida online", "Not available in an online game");
+#endif
 		switch (row) {
+		case VR_NET_ADDR: case VR_NET_PORT:	// type it (Enter keeps it, Esc cancels)
+			if (d == 0) {
+				editing = row;
+				editBuf = row == VR_NET_ADDR ? cfg.gets("net_addr", "") : std::to_string(cfg.geti("net_port", 19713));
+				SDL_StartTextInput();
+			}
+			return "";
+		case VR_NET_DELAY: cfg.set("net_delay", (std::clamp(cfg.geti("net_delay", 2), 1, 8) - 1 + fwd + 8) % 8 + 1); break;
 		case VR_SLOT: cfg.set("slot", (cfg.geti("slot", 0) + fwd + 10) % 10); break;
 		case VR_BIND: if (!d) capturing = arg; break;	// the next key or button goes to this input
 		case VR_RES: {
@@ -731,6 +800,31 @@ public:
 	}
 	std::string action(VnbaRow row) override
 	{
+#ifdef VNBA_NETPLAY
+		if (netplay::active() && (row == VR_RESET || row == VR_SAVE || row == VR_LOAD))
+			return T("No disponible en una partida online", "Not available in an online game");
+		if (row == VR_NET_HOST || row == VR_NET_JOIN) {
+			if (!gameLoaded || !core.retro_vnba_block_count || core.retro_vnba_block_count() == 0)
+				return T("Falta el código del juego: ejecuta build_game una vez.", "The game code is missing: run build_game once.");
+			netplay::Match m;
+			m.gameKey = (uint32_t)core.retro_vnba_block_count() * 2654435761u ^ (uint32_t)fileSize(romPath);
+			m.region = (uint8_t)cfg.geti("region", 1);
+			m.widescreen = cfg.getb("widescreen", true) ? 1 : 0;
+			const int port = cfg.geti("net_port", netplay::kDefaultPort);
+			std::string err;
+			if (row == VR_NET_HOST) {
+				if (!netplay::host(port, std::clamp(cfg.geti("net_delay", 2), 1, 8), m, err))
+					return T("No se pudo abrir el puerto ", "Could not open port ") + std::to_string(port);
+			}
+			else {
+				const std::string addr = cfg.gets("net_addr", "");
+				if (addr.empty()) return T("Escribe antes la dirección del anfitrión", "Type the host's address first");
+				if (!netplay::join(addr, port, m, err)) return T("Dirección no válida: ", "Invalid address: ") + addr;
+			}
+			return "";
+		}
+		if (row == VR_NET_LEAVE) { netplay::stop(); return T("Has salido de la partida online", "You left the online game"); }
+#endif
 		switch (row) {
 		case VR_CONTINUE: resume(); break;
 		case VR_RESET: resetGame(); resume(); break;
@@ -884,6 +978,27 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 	}
 	retro_system_av_info av {};
 	if (gameLoaded) { core.retro_get_system_av_info(&av); if (!useVk) ensureFbo(av.geometry.max_width, av.geometry.max_height); }
+#ifdef VNBA_NETPLAY
+	// online play: the host's fresh start, and the state both sides load
+	netplay::Callbacks nc;
+	nc.takeState = [](std::vector<uint8_t>& st) {
+		retro_vnba_set_threaded(false);
+		resetGame();
+		netZero = true;
+		core.retro_run();	// the first frame of the fresh start, without input
+		netZero = false;
+		audioBuf.clear();
+		const size_t n = core.retro_serialize_size();
+		st.resize(n);
+		return n != 0 && core.retro_serialize(st.data(), n);
+	};
+	nc.loadState = [](const std::vector<uint8_t>& st) {
+		retro_vnba_set_threaded(false);
+		audioBuf.clear();
+		return core.retro_unserialize(st.data(), st.size());	// it runs when the session starts
+	};
+	netplay::setCallbacks(nc);
+#endif
 	const double fps = av.timing.fps > 0 ? av.timing.fps : 59.94;
 	const int rate = av.timing.sample_rate > 0 ? (int)av.timing.sample_rate : 44100;
 
@@ -929,6 +1044,29 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		const bool inMenu = !running || menuOpen;
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
+			if (editing >= 0 && (e.type == SDL_TEXTINPUT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP)) {
+				// online page: typing an address or a port
+				if (e.type == SDL_TEXTINPUT) {
+					for (const char *c = e.text.text; *c; c++)
+						if (editBuf.size() < 64 && (isalnum((unsigned char)*c) || *c == '.' || *c == '-' || *c == ':')
+								&& (editing != VR_NET_PORT || isdigit((unsigned char)*c)))
+							editBuf += *c;
+				}
+				else if (e.type == SDL_KEYDOWN) {
+					const SDL_Scancode sc = e.key.keysym.scancode;
+					if (sc == SDL_SCANCODE_BACKSPACE && !editBuf.empty()) editBuf.pop_back();
+					else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_ESCAPE) {
+						if (sc != SDL_SCANCODE_ESCAPE) {
+							if (editing == VR_NET_ADDR) cfg.set("net_addr", editBuf);
+							else if (!editBuf.empty()) cfg.set("net_port", std::clamp(atoi(editBuf.c_str()), 1, 65535));
+							cfg.save();
+						}
+						editing = -1;
+						SDL_StopTextInput();
+					}
+				}
+				continue;
+			}
 			switch (e.type) {
 			case SDL_QUIT: quitRequested = true; break;
 			case SDL_CONTROLLERDEVICEADDED: openPad(); break;
@@ -1036,13 +1174,60 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		if (!inMenu) capturing = -1;
 
 		// run one frame of the game
-		const bool runFrame = running && !menuOpen && gameLoaded;
+		bool runFrame = running && !menuOpen && gameLoaded;
+		bool netWaiting = false;
+#ifdef VNBA_NETPLAY
+		netplay::update();
+		if (netplay::running()) {
+			// online: the frame runs when both players' inputs are known (the menu does not pause it)
+			if (!netSession) { netSession = true; running = true; menuOpen = false; }
+			uint16_t local = padBits;
+			if (getenv("VNBA_NET_TEST_INPUT")) {	// tests: coins, start, then random play, different on each side
+				const uint32_t f = netplay::frame(), k = f % 600;
+				uint32_t r = (f * 2654435761u) ^ (netplay::isHost() ? 0x1234567u : 0x7654321u);
+				r ^= r >> 13; r *= 0x5bd1e995u; r ^= r >> 15;
+				local = k >= 20 && k < 26 ? 1 << RETRO_DEVICE_ID_JOYPAD_SELECT : k >= 60 && k < 66 ? 1 << RETRO_DEVICE_ID_JOYPAD_START
+						: (uint16_t)(r & ((1 << RETRO_DEVICE_ID_JOYPAD_B) | (1 << RETRO_DEVICE_ID_JOYPAD_A) | (1 << RETRO_DEVICE_ID_JOYPAD_Y)
+						| (0xF << RETRO_DEVICE_ID_JOYPAD_UP)));
+			}
+			netplay::setLocalInput(local);
+			runFrame = netplay::frameReady();
+			netWaiting = !runFrame;
+			if (runFrame) {
+				netIn[0] = netplay::input(0);
+				netIn[1] = netplay::input(1);
+				core.retro_run();
+				gameFrames++;
+				netplay::frameDone(netplay::wantsHash() ? ramHash() : 0);
+			}
+		}
+		else {
+			if (netSession) {	// the session ended: the game goes on here, as before
+				netSession = false;
+				retro_vnba_set_threaded(true);
+				menuOpen = true;
+				vnba_menu_reset();
+				vnba_menu_toast(netplay::status(host.english()).c_str(), 8);
+			}
+		if (netplay::active()) runFrame = false;	// preparing a session: the game waits
+#endif
 		if (runFrame) {
 			applyCheats();
 			core.retro_run();
 			gameFrames++;
 			if (menuAt > 0 && gameFrames == menuAt) { menuOpen = true; vnba_menu_reset(); }
 		}
+#ifdef VNBA_NETPLAY
+		}
+		static Uint32 waitSince;
+		if (!netWaiting) waitSince = 0;
+		else {
+			// the other side's input has not arrived: no frame, try again soon; a picture (with a
+			// notice) only when the wait gets long
+			if (!waitSince) waitSince = SDL_GetTicks();
+			if (SDL_GetTicks() - waitSince < 250) { SDL_Delay(1); continue; }
+		}
+#endif
 
 		// FPS counter: game frames per second, measured over half a second
 		static int fpsFrames = 0;
@@ -1057,7 +1242,15 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 				fpsStart = now;
 			}
 		}
-		const bool showFps = running && cfg.getb("show_fps", false) && fpsText[0];
+		std::string osdText = cfg.getb("show_fps", false) ? fpsText : "";
+#ifdef VNBA_NETPLAY
+		if (netplay::running()) {	// online: the round trip, or that we wait for the other player
+			std::string n = netWaiting ? host.T("Esperando al otro jugador…", "Waiting for the other player…")
+					: netplay::pingMs() >= 0 ? host.T("En línea · ", "Online · ") + std::to_string(netplay::pingMs()) + " ms" : host.T("En línea", "Online");
+			osdText = osdText.empty() ? n : n + "  ·  " + osdText;
+		}
+#endif
+		const bool showFps = running && !osdText.empty();
 		// the label's rectangle (OpenGL NDC), top-left corner of the window
 		auto osdRect = [&](int dw, int dh, int ow, int oh, float r[4]) {
 			const float m = std::max(8.f, dh / 60.f);
@@ -1092,7 +1285,7 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			}
 			if (showFps && dw > 0 && dh > 0) {
 				const uint32_t *px;
-				if (vnba_menu_osd(fpsText, dh, &px, &f.osdW, &f.osdH)) f.osdPixels = px;
+				if (vnba_menu_osd(osdText.c_str(), dh, &px, &f.osdW, &f.osdH)) f.osdPixels = px;
 				osdRect(dw, dh, f.osdW, f.osdH, f.osdRect);
 				f.osd = true;
 			}
@@ -1162,7 +1355,7 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 				}
-				const bool changed = vnba_menu_osd(fpsText, dh, &px, &ow, &oh);
+				const bool changed = vnba_menu_osd(osdText.c_str(), dh, &px, &ow, &oh);
 				glActiveTexture(GL_TEXTURE0);
 				glBindTexture(GL_TEXTURE_2D, osdTex);
 				static bool uploaded;
@@ -1210,6 +1403,9 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		else next = SDL_GetPerformanceCounter();
 	}
 	cfg.save();
+#ifdef VNBA_NETPLAY
+	netplay::stop();
+#endif
 	if (gameLoaded) core.retro_unload_game();
 	core.retro_deinit();
 	if (useVk) vkp::shutdown();

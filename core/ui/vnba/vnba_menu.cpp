@@ -226,12 +226,13 @@ std::string toastMsg; double toastUntil;
 float selBox[4];	// selected item in canvas coordinates: pulsed by the host every frame
 std::string lastSig;
 
-enum { P_GAME, P_VIDEO, P_AUDIO, P_CONTROLS, P_CHEATS, P_SYSTEM, P_N };
-enum { K_ACTION, K_CHOICE, K_TOGGLE, K_SLIDER, K_INFO, K_BIND };
+enum { P_GAME, P_NET, P_VIDEO, P_AUDIO, P_CONTROLS, P_CHEATS, P_SYSTEM, P_N };
+enum { K_ACTION, K_CHOICE, K_TOGGLE, K_SLIDER, K_INFO, K_BIND, K_TEXT };
 struct Row { int id, kind, arg; };
 
-int firstPage() { return screen == VnbaMenuScreen::Pause ? P_GAME : P_VIDEO; }
-bool pageShown(int p) { return p >= firstPage() && (p != P_CHEATS || screen == VnbaMenuScreen::Pause) && (p != P_CONTROLS || host->bindCount() > 0); }	// no game loaded in the launcher
+int firstPage() { return screen == VnbaMenuScreen::Pause ? P_GAME : P_NET; }
+bool pageShown(int p) { return p >= firstPage() && (p != P_CHEATS || screen == VnbaMenuScreen::Pause) && (p != P_CONTROLS || host->bindCount() > 0)
+		&& (p != P_NET || (host->netAvailable() && (screen == VnbaMenuScreen::Launcher || host->netActive()))); }	// no game loaded in the launcher
 int stepPage(int p, int d) { do p = (p + d + P_N) % P_N; while (!pageShown(p)); return p; }
 
 int rows(int p, Row *r)
@@ -247,6 +248,17 @@ int rows(int p, Row *r)
 		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
 		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); add(VR_DSP, K_TOGGLE); break;
+	case P_NET:
+		add(VR_NET_INFO, K_INFO);
+		if (host->netActive()) add(VR_NET_LEAVE, K_ACTION);
+		else {
+			add(VR_NET_HOST, K_ACTION);
+			add(VR_NET_ADDR, K_TEXT);
+			add(VR_NET_JOIN, K_ACTION);
+			add(VR_NET_DELAY, K_CHOICE);
+			add(VR_NET_PORT, K_TEXT);
+		}
+		break;
 	case P_CONTROLS:
 		for (int i = 0; i < host->bindCount() && n < 15; i++) add(VR_BIND, K_BIND, i);
 		add(VR_BINDRESET, K_ACTION);
@@ -268,6 +280,7 @@ const char *pageName(int p)
 	case P_GAME: return T("PARTIDA", "GAME");
 	case P_VIDEO: return T("VÍDEO", "VIDEO");
 	case P_AUDIO: return "AUDIO";
+	case P_NET: return T("EN RED", "ONLINE");
 	case P_CONTROLS: return T("CONTROLES", "CONTROLS");
 	case P_CHEATS: return T("TRUCOS", "CHEATS");
 	default: return T("SISTEMA", "SYSTEM");
@@ -296,6 +309,13 @@ std::string rowLabel(const Row& r)
 	case VR_DSP: return T("Efectos de sonido (DSP)", "Sound effects (DSP)");
 	case VR_CHEAT: return host->cheatName(r.arg);
 	case VR_BIND: return host->bindName(r.arg);
+	case VR_NET_INFO: return host->netStatus();
+	case VR_NET_HOST: return T("Crear partida (anfitrión)", "Host a game");
+	case VR_NET_ADDR: return T("Dirección del anfitrión", "Host's address");
+	case VR_NET_JOIN: return T("Unirse a la partida", "Join the game");
+	case VR_NET_DELAY: return T("Retardo de entrada", "Input delay");
+	case VR_NET_PORT: return T("Puerto (UDP)", "Port (UDP)");
+	case VR_NET_LEAVE: return T("Salir de la partida online", "Leave the online game");
 	case VR_BINDRESET: return T("Restablecer los controles", "Restore default controls");
 	case VR_NOCHEATS: return T("No hay trucos para este juego", "No cheats for this game");
 	case VR_REGION: return T("País / región", "Country / region");
@@ -331,6 +351,13 @@ const char *rowHelp(const Row& r)
 	case VR_CHEAT: return T("Se aplica al momento. Los trucos se desactivan al jugar online.", "Applies immediately. Cheats are disabled when playing online.");
 	case VR_NOCHEATS: return "";
 	case VR_BIND: return T("Intro o A y pulsa la tecla o el botón nuevo (Esc cancela). La cruceta y el stick siguen moviendo.", "Enter or A, then press the new key or button (Esc cancels). The d-pad and stick still move.");
+	case VR_NET_INFO: return "";
+	case VR_NET_HOST: return T("Espera a que otro jugador se una. Él necesita tu IP pública (abre el puerto en el router) o la de una VPN.", "Waits for another player. They need your public IP (forward the port on the router) or a VPN one.");
+	case VR_NET_ADDR: return T("Intro para escribir la IP o el nombre del anfitrión; Intro otra vez para guardarla.", "Enter to type the host's IP or name; Enter again to keep it.");
+	case VR_NET_JOIN: return T("Se conecta al anfitrión; su partida (y su configuración del juego) pasa a tu equipo.", "Connects to the host; their game (and its settings) comes to your computer.");
+	case VR_NET_DELAY: return T("Fotogramas de margen para la red (lo decide el anfitrión): 1-2 en LAN, 3-4 por internet.", "Frames of margin for the network (the host's counts): 1-2 on a LAN, 3-4 over the internet.");
+	case VR_NET_PORT: return T("El mismo en los dos equipos. El anfitrión lo abre en el router (UDP).", "The same on both computers. The host forwards it on the router (UDP).");
+	case VR_NET_LEAVE: return T("Termina la partida online; el juego sigue aquí sin el otro jugador.", "Ends the online game; the game goes on here without the other player.");
 	case VR_BINDRESET: return T("Vuelve a Z X C V, Intro, 5 y las flechas; en el mando A B X Y, Start y Back.", "Back to Z X C V, Enter, 5 and the arrows; on the gamepad A B X Y, Start and Back.");
 	case VR_REGION: return pause ? T("Textos y avisos del país. Cambiarlo reinicia la partida.", "The country's texts and notices. Changing it resets the game.")
 	                            : T("Textos y avisos del país que muestra el juego.", "The country's texts and notices shown by the game.");
@@ -353,14 +380,17 @@ void key(int k)
 {
 	if (k == VNK_NONE) return;
 	if (screen == VnbaMenuScreen::Launcher && !subSettings) {	// Start / Settings / Quit
-		if (k == VNK_UP) launchSel = (launchSel + 2) % 3;
-		else if (k == VNK_DOWN) launchSel = (launchSel + 1) % 3;
+		const int items = host->netAvailable() ? 4 : 3;	// Start / [Online] / Settings / Quit
+		const int item = items == 4 ? launchSel : launchSel == 0 ? 0 : launchSel + 1;
+		if (k == VNK_UP) launchSel = (launchSel + items - 1) % items;
+		else if (k == VNK_DOWN) launchSel = (launchSel + 1) % items;
 		else if (k == VNK_OK) {
-			if (launchSel == 0) { subSettings = false; page = -1; host->startGame(); }
-			else if (launchSel == 1) { subSettings = true; page = P_VIDEO; sel = 0; }
+			if (item == 0) { subSettings = false; page = -1; host->startGame(); }
+			else if (item == 1) { subSettings = true; page = P_NET; sel = 1; }
+			else if (item == 2) { subSettings = true; page = P_VIDEO; sel = 0; }
 			else host->quit();
 		}
-		else if (k == VNK_BACK) launchSel = 2;
+		else if (k == VNK_BACK) launchSel = items - 1;
 		return;
 	}
 	Row r[16]; int n = rows(page, r);
@@ -372,14 +402,14 @@ void key(int k)
 		page = stepPage(page, k == VNK_NEXT ? 1 : -1); sel = 0;
 		break;
 	case VNK_LEFT: case VNK_RIGHT:
-		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO || r[sel].kind == K_BIND) key(k == VNK_LEFT ? VNK_PREV : VNK_NEXT);
+		if (r[sel].kind == K_ACTION || r[sel].kind == K_INFO || r[sel].kind == K_BIND || r[sel].kind == K_TEXT) key(k == VNK_LEFT ? VNK_PREV : VNK_NEXT);
 		else change(r[sel], k == VNK_LEFT ? -1 : 1);
 		break;
 	case VNK_OK:
 		if (r[sel].kind != K_INFO) activate(r[sel]);
 		break;
 	case VNK_BACK:
-		if (screen == VnbaMenuScreen::Launcher) { subSettings = false; launchSel = 1; }
+		if (screen == VnbaMenuScreen::Launcher) { subSettings = false; launchSel = host->netAvailable() && page == P_NET ? 1 : host->netAvailable() ? 2 : 1; }
 		else host->resume();
 		break;
 	}
@@ -525,8 +555,11 @@ void drawLauncher(double t)
 	text_glow(F_TITLE, (int)(76 * S), x - 4 * S, 176 * S, "NBA", kGold, kOrange, 0.12f, 0, 4 * S, (int)(8 * S));
 	ball(x + nw + 58 * S, 176 * S + 42 * S, 36 * S, 1);
 	rrect_h(x, 272 * S, 520 * S, 4 * S, 2 * S, kOrange, 1, kGold, 0.0f);
-	const char *items[3] = { T("Iniciar partida", "Start game"), T("Ajustes", "Settings"), T("Salir", "Quit") };
-	for (int i = 0; i < 3; i++) {
+	const char *items4[4] = { T("Iniciar partida", "Start game"), T("Juego en red", "Online play"), T("Ajustes", "Settings"), T("Salir", "Quit") };
+	const char *items3[3] = { items4[0], items4[2], items4[3] };
+	const int nItems = host->netAvailable() ? 4 : 3;
+	const char **items = nItems == 4 ? items4 : items3;
+	for (int i = 0; i < nItems; i++) {
 		float y = (318 + i * 74) * S;
 		bool s = i == launchSel;
 		if (s) {
@@ -597,6 +630,9 @@ void drawPages(double t)
 		Col lc = r[i].kind == K_INFO ? kDim : s ? kGold : kText;
 		float vy = ry + (rh - 6 * S) / 2;	// vertical centre of the row
 		std::string label = rowLabel(r[i]);
+		if (r[i].id == VR_NET_INFO)	// the connection's state: the whole row, highlighted
+			text(F_BOLD, fsz, rx0 + 22 * S, vy - fsz * 0.56f, fit(F_BOLD, fsz, label, rx1 - rx0 - 44 * S).c_str(), kHolo, 1, 0, 0);
+		else
 		text(F_BOLD, fsz, rx0 + 22 * S, vy - fsz * 0.56f, fit(F_BOLD, fsz, label, (rx1 - rx0) * 0.55f).c_str(), lc, 1, 0, 0);
 		if (r[i].kind == K_CHOICE) {
 			std::string v = host->value((VnbaRow)r[i].id);
@@ -606,6 +642,8 @@ void drawPages(double t)
 		}
 		else if (r[i].kind == K_TOGGLE) drawSwitch(rx1 - 16 * S, vy - 17 * S, host->toggled((VnbaRow)r[i].id, r[i].arg));
 		else if (r[i].kind == K_SLIDER) drawSlider(rx1 - 16 * S, vy - 17 * S, host->slider((VnbaRow)r[i].id), 100, s, "%");
+		else if (r[i].kind == K_TEXT)
+			text(F_BOLD, (int)(fsz * 0.95f), rx1 - 24 * S, vy - fsz * 0.54f, fit(F_BOLD, (int)(fsz * 0.95f), host->value((VnbaRow)r[i].id), (rx1 - rx0) * 0.4f).c_str(), s ? kGold : kText, 1, 2, 0);
 		else if (r[i].kind == K_BIND)
 			text(F_BOLD, (int)(fsz * 0.95f), rx1 - 24 * S, vy - fsz * 0.54f, host->bindValue(r[i].arg).c_str(), s ? kGold : kText, 1, 2, 0);
 		else if (r[i].kind == K_ACTION && s) tri(rx1 - 30 * S, vy, 10 * S, 1, kGold, 0.75f + 0.25f * std::sin((float)t * 4));
@@ -630,6 +668,8 @@ std::string signature(int w, int h)
 		for (int i = 0; i < n; i++) {
 			sig += "|" + std::to_string(r[i].id);
 			if (r[i].kind == K_BIND) sig += host->bindValue(r[i].arg);
+			if (r[i].kind == K_TEXT) sig += host->value((VnbaRow)r[i].id);
+			if (r[i].id == VR_NET_INFO) sig += host->netStatus();
 			if (r[i].kind == K_CHOICE) sig += host->value((VnbaRow)r[i].id);
 			if (r[i].kind == K_TOGGLE) sig += host->toggled((VnbaRow)r[i].id, r[i].arg) ? "1" : "0";
 			if (r[i].kind == K_SLIDER) sig += std::to_string(host->slider((VnbaRow)r[i].id));
@@ -643,13 +683,20 @@ void enter(VnbaMenuScreen scr)
 	if (scr != screen || page < 0) {
 		screen = scr;
 		page = firstPage(); sel = 0; launchSel = 0;
+		if (!pageShown(page)) page = stepPage(page, 1);
 		if (scr == VnbaMenuScreen::Launcher) subSettings = false;
 		lastSig.clear();
 	}
 	if (page < firstPage()) page = firstPage();
+	if (!pageShown(page)) page = stepPage(page, 1);
 }
 
 } // namespace
+
+void vnba_menu_toast(const char *msg, double seconds)
+{
+	if (msg && *msg && host) { toastMsg = msg; toastUntil = host->time() + seconds; }
+}
 
 void vnba_menu_set_host(VnbaMenuHost *h) { if (h != host) { host = h; lastSig.clear(); } }
 

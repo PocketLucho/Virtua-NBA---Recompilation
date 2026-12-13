@@ -40,5 +40,15 @@ CONTROLES: teclado Z X C V (botones 1-4), Intro (Start), 5 (moneda), flechas; ma
 Back (moneda), cruceta o stick. Se cambian en Ajustes > Controles: elige la acción y pulsa la
 tecla o el botón nuevo (Esc cancela). "Restablecer los controles" vuelve a los de siempre.
 
+JUEGO EN RED (2 jugadores): en el lanzador, "Juego en red".
+- El anfitrión elige "Crear partida" y le pasa su IP al otro jugador. Por internet tiene que abrir
+  en el router el puerto 19713 UDP (o los dos usar una VPN como Tailscale, ZeroTier o Radmin VPN).
+  La primera vez Windows preguntará si permite el programa en el firewall: acepta.
+- El otro jugador escribe esa IP en "Dirección del anfitrión" y elige "Unirse a la partida".
+- La partida y la configuración del juego son las del anfitrión; los dos necesitan el mismo juego
+  construido, la misma región y la misma opción Panorámico.
+- "Retardo de entrada": 1-2 en la misma red, 3-4 por internet (si el juego va a tirones, súbelo).
+- Durante la partida online no se puede pausar, guardar ni cargar estados, ni usar trucos.
+
 Licencia GPL v2 (nació de Flycast; hoy el programa es código propio del proyecto). Código fuente:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

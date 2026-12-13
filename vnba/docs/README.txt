@@ -39,5 +39,15 @@ CONTROLS: keyboard Z X C V (buttons 1-4), Enter (Start), 5 (coin), arrows; gamep
 Back (coin), d-pad or stick. Change them in Settings > Controls: choose the input and press the
 new key or button (Esc cancels). "Restore default controls" goes back to the usual ones.
 
+ONLINE PLAY (2 players): in the launcher, "Online play".
+- The host chooses "Host a game" and gives their IP to the other player. Over the internet the
+  host forwards UDP port 19713 on the router (or both use a VPN such as Tailscale, ZeroTier or
+  Radmin VPN). The first time, Windows asks whether to allow the program through the firewall: allow.
+- The other player types that IP in "Host's address" and chooses "Join the game".
+- The game and its settings are the host's; both need the same built game, the same region and
+  the same Widescreen setting.
+- "Input delay": 1-2 on the same network, 3-4 over the internet (raise it if the game stutters).
+- During an online game there is no pause, no save states and no cheats.
+
 GPL v2 license (it started from Flycast; the program is now the project's own code). Source code:
 https://github.com/PocketLucho/Virtua-NBA---Recompilation

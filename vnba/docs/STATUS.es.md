@@ -24,6 +24,24 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-13) — juego en red para dos jugadores
+
+- **`vnba/native/netplay.cpp`**: lockstep con retardo de entrada sobre UDP (un puerto, 19713 por defecto).
+  Saludo con comprobación de juego (nº de bloques + tamaño de la ROM), región y panorámico; el anfitrión hace un
+  inicio limpio (reset + 1 fotograma), lo serializa, lo comprime (76 MB → ~1 MB) y lo envía en trozos de 1100 bytes
+  (el invitado pide el primero que le falta); los dos cargan ese estado. Cada fotograma se ejecuta con las entradas
+  de los dos (anfitrión = jugador 1, invitado = jugador 2); cada paquete repite las últimas entradas; cada 120
+  fotogramas se compara un hash de la RAM principal (si difiere, la sesión termina avisando). Ping en la etiqueta.
+- El renderizado en otro hilo se desactiva durante la sesión (`retro_vnba_set_threaded`) para que la emulación sea
+  determinista; al terminar vuelve. Sin pausa, estados, trucos, reinicio ni cambio de panorámico/región en sesión.
+- Menú: opción "Juego en red" en el lanzador y pestaña EN RED (estado, crear, dirección, unirse, retardo, puerto,
+  salir); filas de texto (`K_TEXT`) que se escriben con el teclado; `vnba_menu_toast` para el aviso al terminar.
+- Pruebas: dos programas en 127.0.0.1 (`work/nettest.sh`, `VNBA_NET_TEST_INPUT=1` mete monedas, Start y juego
+  aleatorio en cada lado); simulación de red `VNBA_NET_LAG=<ms>`, `VNBA_NET_LOSS=<%>`. Sin retardo: 29 comparaciones
+  de hash iguales en 3.480 fotogramas, partida a dos jugadores (1P y 2P en pista); con 40-60 ms y 5 % de pérdida,
+  iguales. Fallo encontrado y corregido: el invitado avanzaba fotogramas entre cargar el estado y el START.
+- Pendiente posible: rollback (GGPO) encima de esto, UPnP para abrir el puerto solo.
+
 ## Novedades (2026-12-12, noche) — velocidad del código generado (−53 % de CPU)
 
 Medido en el hilo de emulación (muestras de perf, 800 fotogramas, sin contar el renderizado):

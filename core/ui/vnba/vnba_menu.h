@@ -18,6 +18,7 @@ enum VnbaRow {
 	VR_VOL, VR_LATENCY, VR_DSP, VR_CHEAT, VR_NOCHEATS,
 	VR_REGION, VR_LANG, VR_SHOWL, VR_ADVANCED,
 	VR_BIND, VR_BINDRESET,	// controls page: one row per game input (arg), restore defaults
+	VR_NET_INFO, VR_NET_HOST, VR_NET_ADDR, VR_NET_JOIN, VR_NET_DELAY, VR_NET_PORT, VR_NET_LEAVE,	// online page
 };
 
 // Navigation keys
@@ -42,6 +43,11 @@ public:
 	virtual int bindCount() { return 0; }	// controls page: game inputs the player can reassign
 	virtual std::string bindName(int i) { return ""; }
 	virtual std::string bindValue(int i) { return ""; }	// "key · button", or a prompt while waiting for one
+	// online page: shown when netAvailable(); netStatus() is its first line; VR_NET_ADDR / VR_NET_PORT
+	// show value() (text being typed while editing); VR_NET_LEAVE only while netActive()
+	virtual bool netAvailable() { return false; }
+	virtual bool netActive() { return false; }
+	virtual std::string netStatus() { return ""; }
 	virtual std::string value(VnbaRow row) = 0;	// choice rows
 	virtual bool toggled(VnbaRow row, int arg) = 0;	// toggle rows (arg = cheat index)
 	virtual int slider(VnbaRow row) = 0;	// 0..100
@@ -59,6 +65,7 @@ public:
 void vnba_menu_set_host(VnbaMenuHost *host);
 // Forget the current page / selection (the next frame starts on the first page)
 void vnba_menu_reset();
+void vnba_menu_toast(const char *msg, double seconds);	// a notice at the bottom of the menu
 void vnba_menu_key(VnbaMenuScreen screen, VnbaKey key);
 // Draws the menu into the canvas when something shown changed (returns true then).
 // width/height: window size; the canvas has the window's aspect and at most 1080 lines.
