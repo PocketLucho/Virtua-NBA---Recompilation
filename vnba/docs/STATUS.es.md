@@ -36,7 +36,10 @@
   pantalla, `auto_quality` en la configuración guarda el paso). No actúa en red ni en el menú.
 - **Interpolación de profundidad nativa** (la opción de Flycast que arreglaba los suelos de HOTD2 en
   Intel), activada por defecto (`native_depth`): el vértice sale con w = 1/z y la GPU interpola en
-  perspectiva; niebla con una z sin perspectiva. Imagen idéntica en VNBA.
+  perspectiva. La niebla toma 1/w de `gl_FragCoord.w` (con una z sin perspectiva, los suelos de HOTD2
+  pegados a la cámara, con vértices en z = 100000 y coordenadas de miles de millones, salían enteros
+  con niebla al recortarlos la GPU). Los volúmenes modificadores usan la misma cuenta, para que su
+  profundidad coincida bit a bit con la escena. Imagen idéntica en VNBA y en HOTD2.
 
 ## Novedades (2026-12-18, tarde) — base común para las recompilaciones de NAOMI
 
