@@ -17,7 +17,8 @@ vnba_game.dll and data\vnba_boot_*.state are generated from your files: do not s
 
 OPTIONS (Tab key or the menu)
 - Video: "Widescreen 16:9" (real 16:9 camera, 4:3 scoreboard), "Antialiasing (FXAA)",
-  Internal Resolution (supersampling).
+  Internal Resolution (supersampling), "Accurate transparency" (turn it off on slow GPUs such
+  as Intel: fast transparency, much lighter).
 - General: Region (Japan, USA, Export, Korea). naomi.zip is needed the first time a region
   is used.
 - Menu: Reset, Cheats (infinite game clock, infinite shot clock).
@@ -29,6 +30,10 @@ TROUBLESHOOTING
 - Boot problems: delete data\vnba_boot_*.state (recreated with naomi.zip).
 
 REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3 or Vulkan 1.3.
+
+SLOW COMPUTERS: the first time you play, the program measures the speed. Below 45 FPS it turns
+off "Accurate transparency" and lowers the internal resolution to 1.5x; if it is still slow, to
+1x. It shows a notice on screen; change it back in Settings > Video.
 
 GRAPHICS: OpenGL (default) or Vulkan. Choose it in Settings > Graphics; it applies the next time
 the program starts. If Vulkan is not available on the computer, the program uses OpenGL.

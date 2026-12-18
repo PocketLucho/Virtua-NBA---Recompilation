@@ -45,7 +45,9 @@ The recompiled code is generated on your PC from your own ROM (see below).
 * Built-in cheats: infinite game clock, infinite shot clock.
 * Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Online, Video, Audio, Controls and
   System, keyboard and gamepad navigation, Spanish and English. Keys and gamepad buttons can be remapped.
-* Per-pixel transparency sorting (correct floor reflections).
+* Per-pixel transparency sorting (correct floor reflections), or fast transparency for slow GPUs;
+  automatic quality step-down on first run if the computer stays below 45 FPS.
+* Native depth interpolation by default (avoids graphics glitches on Intel GPUs).
 * Online play for two (lockstep with input delay, UDP port 19713; both players need the same built game,
   region and widescreen setting).
 * Built-in updater: Settings > System > Updates checks the latest GitHub release, downloads it and installs

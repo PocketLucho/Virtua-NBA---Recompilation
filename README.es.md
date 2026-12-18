@@ -57,7 +57,9 @@ La etiqueta queda dentro del programa y es lo que el actualizador compara con la
 * Trucos integrados: reloj de partido infinito y reloj de posesión infinito.
 * Lanzador y menú de pausa propios (mismo diseño que Planet Harriers - Recomp): páginas En red, Vídeo, Audio,
   Controles y Sistema, manejo con teclado y mando, en español e inglés. Teclas y botones reasignables.
-* Ordenación de transparencias por píxel (reflejos del parqué correctos).
+* Ordenación de transparencias por píxel (reflejos del parqué correctos), o transparencias rápidas para
+  tarjetas lentas; ajuste automático de calidad la primera vez si el equipo no llega a 45 FPS.
+* Interpolación de profundidad nativa por defecto (evita fallos gráficos en tarjetas Intel).
 * Juego en red para dos (lockstep con retardo de entrada, puerto UDP 19713; los dos necesitan el mismo juego
   construido, la misma región y la misma opción de panorámico).
 * Actualizador integrado: Ajustes > Sistema > Actualizaciones busca la última versión en GitHub, la descarga y

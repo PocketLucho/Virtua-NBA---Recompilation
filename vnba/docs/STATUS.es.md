@@ -24,6 +24,20 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-18, noche) — rendimiento en tarjetas lentas (Intel)
+
+- **"Transparencias precisas" ya funciona**: antes la opción se ignoraba y siempre se ordenaba por píxel.
+  Desactivada, las transparencias se ordenan por polígono (de lejos a cerca, por la z media) y se dibujan
+  con mezcla fija en una sola pasada, sin las listas por píxel ni la resolución final. OpenGL y Vulkan
+  (en Vulkan una tubería por combinación de mezcla, creada al usarse). Diferencia visual pequeña
+  (attract: 2 % de píxeles, en reflejos); en llvmpipe el fotograma tarda la mitad.
+- **Ajuste automático de calidad**: tras 600 fotogramas de juego se miden 480; por debajo de 45 FPS se
+  desactivan las transparencias precisas y la resolución baja a 1,5x, y si sigue lento a 1x (aviso en
+  pantalla, `auto_quality` en la configuración guarda el paso). No actúa en red ni en el menú.
+- **Interpolación de profundidad nativa** (la opción de Flycast que arreglaba los suelos de HOTD2 en
+  Intel), activada por defecto (`native_depth`): el vértice sale con w = 1/z y la GPU interpola en
+  perspectiva; niebla con una z sin perspectiva. Imagen idéntica en VNBA.
+
 ## Novedades (2026-12-18, tarde) — base común para las recompilaciones de NAOMI
 
 - **`base/`** reúne todo lo que comparten las recompilaciones: runtime (`base/core/vnba`, `base/core/hw/sh4/aot`),
