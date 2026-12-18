@@ -1,4 +1,4 @@
-# Builds the distributable packages (engine + builder, no game code) on every push to main.
+# Builds the distributable packages (program + builder, no game code) on every push to main.
 # The packages are available as workflow artifacts; release.yml publishes them.
 name: Build
 
@@ -24,7 +24,7 @@ jobs:
           curl -sL -o lm.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20251104/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64.tar.xz
           tar -xf lm.tar.xz -C $HOME
       - name: Build package
-        run: LLVM_MINGW=$HOME/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 vnba/tools/package_windows.sh $PWD/dist
+        run: LLVM_MINGW=$HOME/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 base/tools/package_windows.sh vnba $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -42,7 +42,7 @@ jobs:
           sudo apt-get install -y build-essential cmake ninja-build libsdl2-dev \
             libudev-dev libpulse-dev libasound2-dev libgl-dev zlib1g-dev
       - name: Build package
-        run: vnba/tools/package_linux.sh $PWD/dist
+        run: base/tools/package_linux.sh vnba $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -50,7 +50,7 @@ jobs:
 
 
   # SteamOS-like check: an Arch Linux system with no compiler and no development packages.
-  # The engine must start (all libraries found) and build_game.sh must build a module by itself.
+  # The program must start (all libraries found) and build_game.sh must build a module by itself.
   steamos:
     needs: linux
     runs-on: ubuntu-24.04
@@ -62,7 +62,7 @@ jobs:
           name: linux
       - name: Runtime libraries only (what SteamOS ships)
         run: pacman -Syu --noconfirm --needed libpulse alsa-lib libglvnd systemd-libs zlib zstd libpng xz tar curl
-      - name: Engine libraries resolve
+      - name: Program libraries resolve
         run: |
           tar -xzf VirtuaNBA-Recomp-linux-x64.tar.gz
           cd VirtuaNBA-Recomp
@@ -73,7 +73,7 @@ jobs:
           ! grep -q "error while loading shared libraries" run.txt
       - name: Builder bootstraps its own compiler (Zig) and builds a module
         run: |
-          vnba/tools/make_test_gen.sh VirtuaNBA-Recomp
+          base/tools/make_test_gen.sh VirtuaNBA-Recomp
           cd VirtuaNBA-Recomp
           VNBA_NO_PAUSE=1 ./build_game.sh --compile-only
           ls -la libvnba_game.so

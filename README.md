@@ -5,7 +5,7 @@ Made by **Pocket_lucho** with Claude. [Leer en español](README.es.md)
 
 The game's SH-4 machine code is translated ahead of time into C++ (one function per basic block)
 and compiled to native code. The rest of the NAOMI hardware (PowerVR2 graphics, AICA sound,
-Maple/JVS input, cartridge) is emulated by the project's own runtime. The project started as a fork of
+Maple/JVS input, cartridge) is emulated by the project's own runtime (`base/`, shared by the project's NAOMI recompilations). The project started as a fork of
 [Flycast](https://github.com/flyinghead/flycast); of Flycast only the SH-4 opcode table remains.
 
 If you want to support me: https://buymeacoffee.com/pocket_lucho
@@ -63,10 +63,10 @@ Desktop Mode, then add `VirtuaNBA.sh` to Steam as a non-Steam game. See `README-
 ## Releases
 
 Pushing a tag `v*` runs `.github/workflows/release.yml`, which builds both packages
-(`vnba/tools/package_windows.sh`, `vnba/tools/package_linux.sh`) and publishes them as a GitHub release.
+(`base/tools/package_windows.sh vnba`, `base/tools/package_linux.sh vnba`) and publishes them as a GitHub release.
 The tag is built into the program (`VNBA_VERSION`) and is what the updater compares against the latest
 release; the asset names `VirtuaNBA-Recomp-win64.zip` and `VirtuaNBA-Recomp-linux-x64.tar.gz` must not change.
-`core/vnba/gen/vnba_gen_version.h` is the code generator's version, stamped into each built game module;
+`base/core/vnba/gen/vnba_gen_version.h` is the code generator's version, stamped into each built game module;
 raise it when generated code changes so players are told to build the game again.
 
 ## Building from source
@@ -75,47 +75,50 @@ raise it when generated code changes so players are told to build the game again
 git clone --recursive https://github.com/PocketLucho/Virtua-NBA---Recompilation
 cd Virtua-NBA---Recompilation
 # Windows package (program + builder), cross-compiled from Linux:
-LLVM_MINGW=/path/to/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 vnba/tools/package_windows.sh
+LLVM_MINGW=/path/to/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 base/tools/package_windows.sh vnba dist
 # Linux package (see the script header for the apt dependencies):
-vnba/tools/package_linux.sh
+base/tools/package_linux.sh vnba dist
+# just the program, for development:
+cmake -S base/program -B build -G Ninja -DNAOMI_GAME_DIR=$PWD/vnba -DCMAKE_BUILD_TYPE=Release && ninja -C build
 ```
 
-Other targets:
+## Repository layout
 
-* Libretro core for testing: `cmake -B build-lr -DLIBRETRO=ON && ninja -C build-lr`. The headless test frontend
-  is `vnba/host/lr_headless.cpp`.
-* Developer build with the blocks linked in (no DLL): generate the sources (`VNBA_GENERATE=<dir>`, see
-  `vnba/builder/build_game.ps1`) and configure with `-DVNBA_AOT_DIR=<dir>`.
+* `base/` — the common base of the NAOMI recompilations (runtime, code generator, program, menus, online
+  play, updater, builder templates, packaging): see [base/README.md](base/README.md). It will move to its
+  own repository and come back here as a git submodule, shared with The House of the Dead 2 - Recomp.
+* `vnba/` — what is Virtua NBA's own: `game.env` (names), `game/game.cpp` (the game's profile: ROM sets,
+  entry point, inputs, cheats, the native widescreen patches), `seeds.txt`, `res/` (icon), `docs/`, `tools/`.
 
 Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Development log (Spanish):
 [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
 ## The program
 
-`VirtuaNBA-Recompiled` is the project's own program (`vnba/native` + `vnba/runtime`): window, OpenGL or
+`VirtuaNBA-Recompiled` is the project's own program (`base/program` + `base/runtime`): window, OpenGL or
 Vulkan presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states, cheats and
 menus, with the project's own NAOMI board emulation linked in. The builder step uses the same program
-(`VNBA_GENERATE`) and the project's own code generator (`core/vnba/gen`). Of Flycast only the SH-4 opcode
-table remains. Needs OpenGL 4.3 or Vulkan 1.3. The own renderer exists in both APIs (`core/vnba/render/vnba_gl.cpp`,
-`vnba_vk.cpp`; Vulkan shaders in `core/vnba/render/vk`, SPIR-V rebuilt with `vnba/tools/vk_shaders.py`).
+(`VNBA_GENERATE`) and the project's own code generator (`base/core/vnba/gen`). Of Flycast only the SH-4 opcode
+table remains. Needs OpenGL 4.3 or Vulkan 1.3. The own renderer exists in both APIs (`base/core/vnba/render/vnba_gl.cpp`,
+`vnba_vk.cpp`; Vulkan shaders in `base/core/vnba/render/vk`, SPIR-V rebuilt with `base/tools/vk_shaders.py`).
 Online play for two (Settings > Online / launcher "Online play"): lockstep with input delay over UDP
-(`vnba/native/netplay.cpp`, port 19713); the host's fresh start is sent to the guest and both load it.
+(`base/program/netplay.cpp`, port 19713); the host's fresh start is sent to the guest and both load it.
 Keys: arrows, Z X C V (buttons 1-4), Enter (start), 5 (coin), Esc/Tab (menu), F11 (fullscreen); reassignable in
 Settings > Controls (one key and one gamepad button per input, saved in `vnba.ini` as `key_*` / `pad_*`).
 Gamepad: A B X Y = buttons 1-4, Back = coin, Guide or Back+Start = menu.
 
 ## Legal
 
-Menu fonts: Orbitron and Rajdhani, SIL Open Font License 1.1 (`core/ui/vnba/fonts`).
+Menu fonts: Orbitron and Rajdhani, SIL Open Font License 1.1 (`base/core/ui/vnba/fonts`).
 
 
 * This project is licensed under the **GNU GPL v2** (inherited from Flycast, see `LICENSE`).
-  Flycast's original README is kept as [README.flycast.md](README.flycast.md).
+  Flycast's original README is kept as [base/README.flycast.md](base/README.flycast.md).
 * It contains **no copyrighted material from Sega or the NBA**: no ROM, BIOS, graphics, sounds, music or
   translated game code. Graphics, sound and music are always read at run time from the user's own ROM;
   the recompiled code (`vnba_game.dll`) and the boot snapshot are generated locally from the user's files
   and **must not be redistributed**.
-* `vnba/builder/vnba_seeds.txt` only lists addresses of code entry points, used to guide the decoder.
+* `vnba/seeds.txt` only lists addresses of code entry points, used to guide the decoder.
 * "Virtua NBA", "SEGA", "NAOMI" and "NBA" are trademarks of their owners; they are used only to describe
   what this software is compatible with. This project is not affiliated with or endorsed by them.
 * This is not legal advice. Dumping your own cartridge is the only way to obtain the ROM legitimately.

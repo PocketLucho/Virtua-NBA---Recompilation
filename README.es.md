@@ -5,7 +5,7 @@ Hecho por **Pocket_lucho** con Claude. [Read in English](README.md)
 
 El código máquina SH-4 del juego se traduce por adelantado a C++ (una función por bloque) y se compila
 a código nativo. El resto del hardware de NAOMI (gráficos PowerVR2, sonido AICA, controles Maple/JVS,
-cartucho) lo emula el runtime propio del proyecto. El proyecto nació como fork de
+cartucho) lo emula el runtime propio del proyecto (`base/`, común a sus recompilaciones de NAOMI). El proyecto nació como fork de
 [Flycast](https://github.com/flyinghead/flycast); de Flycast solo queda su tabla de instrucciones SH-4.
 
 Si quieres apoyarme: https://buymeacoffee.com/pocket_lucho
@@ -70,18 +70,26 @@ La etiqueta queda dentro del programa y es lo que el actualizador compara con la
 Ver [README.md](README.md#building-from-source) y [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md).
 Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
+## Estructura del repositorio
+
+* `base/`: la base común de las recompilaciones de NAOMI (runtime, generador de código, programa, menús, juego
+  en red, actualizador, plantillas del constructor y empaquetado); ver [base/README.md](base/README.md). Pasará a
+  su propio repositorio y volverá aquí como submódulo de git, compartida con The House of the Dead 2 - Recomp.
+* `vnba/`: lo propio de Virtua NBA: `game.env` (nombres), `game/game.cpp` (el perfil del juego: ROMs, punto de
+  entrada, controles, trucos, parches del panorámico nativo), `seeds.txt`, `res/` (icono), `docs/`, `tools/`.
+
 ## El programa
 
-`VirtuaNBA-Recompiled` es el programa propio del proyecto (`vnba/native` + `vnba/runtime`): ventana, imagen
+`VirtuaNBA-Recompiled` es el programa propio del proyecto (`base/program` + `base/runtime`): ventana, imagen
 OpenGL o Vulkan (16:9, FXAA), sonido, teclado/mando, archivo de ajustes (`vnba.ini`), estados guardados,
 trucos, juego en red, actualizador y menús, con la emulación propia de la placa NAOMI dentro. El paso del
-constructor usa el mismo programa (`VNBA_GENERATE`) y el generador de código propio (`core/vnba/gen`).
+constructor usa el mismo programa (`VNBA_GENERATE`) y el generador de código propio (`base/core/vnba/gen`).
 Teclas: flechas, Z X C V (botones 1-4), Intro (start), 5 (moneda), Esc/Tab (menú), F11 (pantalla completa);
 se cambian en Ajustes > Controles. Mando: A B X Y = botones 1-4, Back = moneda, Guide o Back+Start = menú.
 
 ## Aspectos legales
 
-Fuentes del menú: Orbitron y Rajdhani, licencia SIL Open Font 1.1 (`core/ui/vnba/fonts`).
+Fuentes del menú: Orbitron y Rajdhani, licencia SIL Open Font 1.1 (`base/core/ui/vnba/fonts`).
 
 
 * Licencia **GNU GPL v2** (heredada de Flycast, ver `LICENSE`).
@@ -89,7 +97,7 @@ Fuentes del menú: Orbitron y Rajdhani, licencia SIL Open Font 1.1 (`core/ui/vnb
   código del juego traducido. Gráficos, sonido y música se leen siempre en tiempo de ejecución de la ROM del
   usuario; el código recompilado (`vnba_game.dll`) y la instantánea de arranque se generan en el PC del usuario
   y **no deben redistribuirse**.
-* `vnba/builder/vnba_seeds.txt` sólo contiene direcciones de puntos de entrada de código.
+* `vnba/seeds.txt` sólo contiene direcciones de puntos de entrada de código.
 * "Virtua NBA", "SEGA", "NAOMI" y "NBA" son marcas de sus propietarios y sólo se usan para indicar con qué es
   compatible este software. El proyecto no está afiliado ni respaldado por ellos.
 * Esto no es asesoramiento legal.

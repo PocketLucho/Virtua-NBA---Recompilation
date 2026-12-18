@@ -1,4 +1,4 @@
-# Builds the distributable packages (engine + builder, no game code) for Windows and Linux
+# Builds the distributable packages (program + builder, no game code) for Windows and Linux
 # and publishes them as a GitHub release when a tag v* is pushed.
 name: Release
 
@@ -30,7 +30,7 @@ jobs:
       - name: Build package
         env:
           VNBA_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
-        run: LLVM_MINGW=$HOME/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 vnba/tools/package_windows.sh $PWD/dist
+        run: LLVM_MINGW=$HOME/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 base/tools/package_windows.sh vnba $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -50,7 +50,7 @@ jobs:
       - name: Build package
         env:
           VNBA_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
-        run: vnba/tools/package_linux.sh $PWD/dist
+        run: base/tools/package_linux.sh vnba $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
           name: linux

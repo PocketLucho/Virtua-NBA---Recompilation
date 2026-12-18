@@ -251,12 +251,13 @@ namespace vnba::game {
 const Profile& profile()
 {
 	static const Profile p = {
-		"vnba", "VIRTUA NBA - RECOMP", "Virtua NBA Recomp", { "VIRTUA", "NBA" }, 1, "VirtuaNBA-Recompiled",
-		"virnba.zip", kSets, (int)std::size(kSets), 0x0b000000,
-		"naomi.zip", kNaomiBios, kNaomiBiosCount, kNaomiBiosSize,
+		// names from vnba/game.env (NAOMI_GAME_*)
+		NAOMI_GAME_ID, NAOMI_GAME_TITLE, "Virtua NBA Recomp", { "VIRTUA", "NBA" }, 1, NAOMI_GAME_EXE,
+		NAOMI_GAME_ROM_ZIP, kSets, (int)std::size(kSets), 0x0b000000,
+		NAOMI_GAME_BIOS_ZIP, kNaomiBios, kNaomiBiosCount, kNaomiBiosSize,
 		0x0C020500, 0x0C020000, 0x0C220000, kBiosWindows, (int)std::size(kBiosWindows),
 		kButtons, (int)std::size(kButtons),
-		"PocketLucho/Virtua-NBA---Recompilation", "VirtuaNBA-Recomp-win64.zip", "VirtuaNBA-Recomp-linux-x64.tar.gz",
+		NAOMI_GAME_REPO, NAOMI_GAME_PKG "-win64.zip", NAOMI_GAME_PKG "-linux-x64.tar.gz",
 		"CONSTRUIR_JUEGO.bat", "build_game.sh",
 		kCheats, (int)std::size(kCheats), true, applyPatches, runHook,
 	};
