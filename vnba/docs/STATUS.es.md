@@ -24,6 +24,23 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-18, tarde) — base común para las recompilaciones de NAOMI
+
+- **`base/`** reúne todo lo que comparten las recompilaciones: runtime (`base/core/vnba`, `base/core/hw/sh4/aot`),
+  generador de código, programa (`base/program`: menús, juego en red, actualizador), las cabeceras y dependencias
+  de Flycast que aún se usan, plantillas del constructor (`base/builder`, con `@GAME_*@`), empaquetado
+  (`base/tools/package_windows.sh|package_linux.sh <carpeta del juego>`), herramientas de prueba y los fuzzers
+  (con los intérpretes de Flycast como referencia en `base/tools/flycast_ref`). Ver `base/README.md`.
+- **Perfil del juego** (`base/core/vnba/game/vnba_game.h`): nombres, juegos de ROM, BIOS, punto de entrada y zona
+  del programa, ventanas de la BIOS, entradas, trucos y parches de panorámico. El de Virtua NBA es
+  `vnba/game/game.cpp`; los nombres compartidos con el constructor y los paquetes están en `vnba/game.env`.
+- Se quita el resto del árbol de Flycast (ya no se compilaba). `base/` pasará a su propio repositorio y volverá
+  como submódulo; después House of the Dead 2 usará la misma base.
+- Actualizador: ya no depende del nombre de la carpeta del paquete, y salir durante una búsqueda o descarga ya no
+  cierra el programa con error.
+- Validado: hashes de RAM idénticos en 12.100 fotogramas y en el arranque con BIOS; fuzzers de SH-4 y ARM7;
+  paquetes de Windows y Linux; constructor de Linux de punta a punta; actualización completa en Linux.
+
 ## Novedades (2026-12-18) — actualizador y paquete de Linux con el programa propio
 
 - **Ajustes > Sistema > Actualizaciones** (`vnba/native/updater.cpp`): consulta
