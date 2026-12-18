@@ -1,5 +1,6 @@
 // Engine side of the game module: finds the recompiled blocks either linked into the
 // executable (developer builds) or in vnba_game.dll next to it (distributable builds).
+#include "vnba/game/vnba_game.h"
 #include "aot_dll_api.h"
 #include "hw/sh4/sh4_core.h"
 #include "hw/sh4/sh4_mem.h"
@@ -86,7 +87,7 @@ static void load()
 	if (const char *p = getenv("VNBA_GAME_MODULE_PATH"))
 		modulePath = p;
 	else
-		modulePath = exeDir() + "/" VNBA_GAME_MODULE;
+		modulePath = exeDir() + "/" + vnba_game_module_name();
 #ifdef _WIN32
 	int len = MultiByteToWideChar(CP_UTF8, 0, modulePath.c_str(), -1, nullptr, 0);
 	std::wstring w(len, L'\0');
@@ -173,4 +174,13 @@ extern "C" unsigned vnba_module_gen_version()
 	if (moduleInit == nullptr) return 0;
 	if (moduleGenVersion != nullptr) return moduleGenVersion();
 	return moduleLinks != nullptr ? 2 : 1;
+}
+
+std::string vnba_game_module_name()
+{
+#ifdef _WIN32
+	return std::string(vnba::game::profile().id) + "_game.dll";
+#else
+	return std::string("lib") + vnba::game::profile().id + "_game.so";
+#endif
 }

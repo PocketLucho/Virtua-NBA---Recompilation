@@ -7,6 +7,7 @@
 #include "hw/sh4/sh4_interrupts.h"
 #include "hw/sh4/sh4_rom.h"
 #include <cstddef>
+#include <string>
 
 #define VNBA_GAME_API_VERSION 1
 
@@ -42,8 +43,5 @@ struct AotHostApi
 typedef const AotBlockEntry *(*VnbaGameInitFn)(const AotHostApi *host, size_t *count);
 #define VNBA_GAME_INIT_SYMBOL "vnba_game_init"
 
-#ifdef _WIN32
-#define VNBA_GAME_MODULE "vnba_game.dll"
-#else
-#define VNBA_GAME_MODULE "libvnba_game.so"
-#endif
+// the module's file name: <id>_game.dll / lib<id>_game.so (id: the game's profile)
+std::string vnba_game_module_name();

@@ -33,6 +33,7 @@
 #include "hw/naomi/naomi_cart.h"
 #ifdef VNBA_OWN_FRONT
 #include "vnba/front/vnba_front.h"
+#include "vnba/game/vnba_game.h"
 #else
 #include "network/ggpo.h"
 #endif
@@ -44,6 +45,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -52,16 +54,20 @@
 // also keeps the device list in save states (Flycast's layout, see mcfg_SerializeDevices).
 MapleInputState mapleInputState[4];	// the frontend's controls at the last poll
 u8 *EEPROM;							// the MIE's EEPROM (for the loader's defaults)
-u8 *naomi_default_eeprom;			// none for Virtua NBA
-// Virtua NBA's controls as Flycast's ROM table described them: two buttons (pass, shoot), the
-// joystick, start, and the coin / test / service switches; no analog axes
-static InputDescriptors vnbaInputs = { {
-	{ NAOMI_BTN0_KEY, "PASS" }, { NAOMI_BTN1_KEY, "SHOOT" },
-	{ NAOMI_UP_KEY, "" }, { NAOMI_DOWN_KEY, "" }, { NAOMI_LEFT_KEY, "" }, { NAOMI_RIGHT_KEY, "" },
-	{ NAOMI_START_KEY, "" },
-	{ NAOMI_COIN_KEY, "" }, { NAOMI_TEST_KEY, "" }, { NAOMI_SERVICE_KEY, "" },
-} };
-InputDescriptors *NaomiGameInputs = &vnbaInputs;
+u8 *naomi_default_eeprom;			// none: the loader writes the defaults
+// the game's controls (its profile), in the form of Flycast's ROM table
+static InputDescriptors *gameInputs()
+{
+	static InputDescriptors d = [] {
+		InputDescriptors r{};
+		const vnba::game::Profile& g = vnba::game::profile();
+		for (int i = 0; i < g.buttonCount && i < (int)std::size(r.buttons) - 1; i++)
+			r.buttons[i] = { g.buttons[i].naomiKey, g.buttons[i].name };
+		return r;
+	}();
+	return &d;
+}
+InputDescriptors *NaomiGameInputs = gameInputs();
 #else
 // Shared with Flycast's maple_cfg.cpp (device list and save states)
 std::shared_ptr<maple_device> MapleDevices[MAPLE_PORTS][6];

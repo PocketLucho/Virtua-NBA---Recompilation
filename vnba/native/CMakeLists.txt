@@ -19,9 +19,8 @@ endif()
 
 add_executable(VirtuaNBA-Native WIN32 main.cpp vk_present.cpp netplay.cpp updater.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
 
-# The emulated NAOMI (vnba/runtime) linked into the program (phase 2, milestone 6). OFF: loaded at
-# run time as a libretro core (vnba_core.so / .dll), as before.
-option(VNBA_STATIC_RUNTIME "Link the runtime into the program" ON)
+# The emulated NAOMI (vnba/runtime) with the game's profile (VNBA_GAME_DIR), linked into the program
+set(VNBA_STATIC_RUNTIME ON)
 if(VNBA_STATIC_RUNTIME)
 	add_subdirectory(${ROOT}/vnba/runtime ${CMAKE_BINARY_DIR}/runtime EXCLUDE_FROM_ALL)
 	target_link_libraries(VirtuaNBA-Native PRIVATE vnba_runtime)

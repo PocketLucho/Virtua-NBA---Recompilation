@@ -1,5 +1,6 @@
 // VIRTUA NBA - RECOMP: updates from GitHub releases (see updater.h).
 #include "updater.h"
+#include "vnba/game/vnba_game.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -23,13 +24,14 @@
 namespace updater {
 namespace {
 
-const char *kApi = "https://api.github.com/repos/PocketLucho/Virtua-NBA---Recompilation/releases/latest";
+// the game's releases (its profile): https://api.github.com/repos/<owner/name>/releases/latest
+std::string apiUrl() { return std::string("https://api.github.com/repos/") + vnba::game::profile().githubRepo + "/releases/latest"; }
 #ifdef _WIN32
-const char *kAsset = "VirtuaNBA-Recomp-win64.zip";
+#define kAsset (vnba::game::profile().assetWin)
 #else
-const char *kAsset = "VirtuaNBA-Recomp-linux-x64.tar.gz";
+#define kAsset (vnba::game::profile().assetLinux)
 #endif
-const char *kAgent = "VirtuaNBA-Recomp-updater";
+const char *kAgent = "NAOMI-Recomp-updater";
 
 std::mutex mtx;
 std::atomic<State> st { State::Idle };
@@ -97,8 +99,8 @@ bool httpGet(const std::string& u, std::string *out, const std::string& path, st
 	c.lpszHostName = host; c.dwHostNameLength = 256;
 	c.lpszUrlPath = urlPath; c.dwUrlPathLength = 2048;
 	if (!WinHttpCrackUrl(wu.c_str(), 0, 0, &c)) { e = "url"; return false; }
-	HINTERNET s = WinHttpOpen(L"VirtuaNBA-Recomp-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-	if (!s) s = WinHttpOpen(L"VirtuaNBA-Recomp-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	HINTERNET s = WinHttpOpen(L"NAOMI-Recomp-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	if (!s) s = WinHttpOpen(L"NAOMI-Recomp-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!s) { e = "WinHttpOpen"; return false; }
 	HINTERNET cn = WinHttpConnect(s, host, c.nPort, 0);
 	HINTERNET rq = cn ? WinHttpOpenRequest(cn, L"GET", urlPath, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -141,6 +143,15 @@ std::string shq(const std::string& s)	// single-quoted for the shell
 	std::string r = "'";
 	for (char c : s) { if (c == '\'') r += "'\\''"; else r += c; }
 	return r + "'";
+}
+
+std::string exeName()	// this program's file name (to start it again)
+{
+	char b[4096];
+	const ssize_t n = readlink("/proc/self/exe", b, sizeof(b) - 1);
+	if (n <= 0) return vnba::game::profile().exeName;
+	std::string p(b, n);
+	return p.substr(p.find_last_of('/') + 1);
 }
 bool httpGet(const std::string& u, std::string *out, const std::string& path, std::string& e)
 {
@@ -190,7 +201,7 @@ void check()
 	st = State::Checking;
 	worker = std::thread([] {
 		std::string j, e;
-		if (!httpGet(kApi, &j, "", e)) { fail(e); return; }
+		if (!httpGet(apiUrl(), &j, "", e)) { fail(e); return; }
 		const std::string t = jsonString(j, "tag_name"), pub = jsonString(j, "published_at");
 		size_t at = j.find(std::string("\"") + kAsset + "\"");
 		if (t.empty() || pub.size() < 10) { fail("json"); return; }
@@ -251,7 +262,7 @@ bool install(const std::string& dir, std::string& e)
 		"  Start-Sleep -Milliseconds 500\r\n"
 		"  $tmp = Join-Path $env:TEMP ('vnba_update_' + [guid]::NewGuid().ToString('N'))\r\n"
 		"  Expand-Archive -LiteralPath $Package -DestinationPath $tmp -Force\r\n"
-		"  $src = Join-Path $tmp 'VirtuaNBA-Recomp'\r\n"
+		"  $src = (Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1).FullName\r\n"
 		"  & robocopy $src $Dest /E /R:3 /W:1 /XF vnba.ini /NFL /NDL /NJH /NJS /NP | Out-Null\r\n"
 		"  if ($LASTEXITCODE -ge 8) { throw \"robocopy $LASTEXITCODE\" }\r\n"
 		"  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue\r\n"
@@ -289,11 +300,13 @@ bool install(const std::string& dir, std::string& e)
 		"# waits for the program, unpacks the new version over its folder and starts it again\n"
 		"while kill -0 %d 2>/dev/null; do sleep 0.3; done\n"
 		"tmp=$(mktemp -d) || exit 1\n"
-		"if tar -xzf %s -C \"$tmp\" && rm -f \"$tmp/VirtuaNBA-Recomp/vnba.ini\" && cp -rf \"$tmp/VirtuaNBA-Recomp/.\" %s; then echo \"Updated $(date)\" > %s/update.log;\n"
+		"if tar -xzf %s -C \"$tmp\" && src=$(find \"$tmp\" -mindepth 1 -maxdepth 1 -type d | head -n 1) && [ -n \"$src\" ]\n"
+		"   && rm -f \"$src/vnba.ini\" && cp -rf \"$src/.\" %s; then echo \"Updated $(date)\" > %s/update.log;\n"
 		"else echo \"Update failed $(date)\" > %s/update.log; fi\n"
 		"rm -rf \"$tmp\" %s\n"
-		"cd %s && exec ./VirtuaNBA.sh\n",
-		(int)getpid(), shq(pkg).c_str(), shq(dir).c_str(), shq(dir).c_str(), shq(dir).c_str(), shq(pkg).c_str(), shq(dir).c_str());
+		"cd %s && exec ./%s 2>vnba.log\n",
+		(int)getpid(), shq(pkg).c_str(), shq(dir).c_str(), shq(dir).c_str(), shq(dir).c_str(), shq(pkg).c_str(), shq(dir).c_str(),
+		shq(exeName()).c_str());
 	fclose(f);
 	chmod(script.c_str(), 0755);
 	if (system(("setsid " + shq(script) + " >/dev/null 2>&1 &").c_str()) != 0) { e = "script"; return false; }

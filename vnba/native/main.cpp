@@ -44,7 +44,9 @@ extern "C" void retro_vnba_set_threaded(bool on);
 #define mkdir_p(p) mkdir(p, 0755)
 #endif
 
-#define VNBA_TITLE "VIRTUA NBA - RECOMP"
+#include "vnba/game/vnba_game.h"
+#define GAME (vnba::game::profile())
+#define VNBA_TITLE (GAME.title)
 
 // ============================================================ paths and config
 static std::string exeDir;
@@ -613,23 +615,18 @@ static bool loadState(int slot)
 }
 static time_t stateTime(int slot) { struct stat st; return stat(statePath(slot).c_str(), &st) == 0 ? st.st_mtime : 0; }
 
-// built-in cheats: values kept in place every frame (NAOMI main RAM at 0x0C000000)
-struct Cheat { const char *es, *en; uint32_t addr; uint32_t value; int size; };
-static const Cheat kCheats[] = {
-	{ "Reloj del cuarto infinito", "Infinite quarter clock", 0x00198068, 7200, 4 },
-	{ "Reloj de posesión infinito", "Infinite shot clock", 0x0019E008, 1440, 4 },
-};
+// built-in cheats (the game's profile): values kept in place every frame
 static void applyCheats()
 {
 	uint8_t *ram = (uint8_t *)core.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
 	size_t sz = core.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
 	if (!ram) return;
-	for (size_t i = 0; i < std::size(kCheats); i++) {
+	for (int i = 0; i < GAME.cheatCount; i++) {
 		if (!cfg.getb(("cheat" + std::to_string(i)).c_str(), false)) continue;
-		const Cheat& c = kCheats[i];
+		const vnba::game::Cheat& c = GAME.cheats[i];
 		if (c.addr + c.size > sz) continue;
-		uint32_t cur; memcpy(&cur, ram + c.addr, 4);
-		if (cur != 0) memcpy(ram + c.addr, &c.value, c.size);	// only while a clock is running
+		uint32_t cur = 0; memcpy(&cur, ram + c.addr, c.size);
+		if (cur != 0 || !c.whileNonZero) memcpy(ram + c.addr, &c.value, c.size);
 	}
 }
 
@@ -659,7 +656,7 @@ static void startUpdateCheck()
 static bool startBuilder()
 {
 #ifdef _WIN32
-	const std::string bat = path("CONSTRUIR_JUEGO.bat");
+	const std::string bat = path(GAME.builderWin);
 	if (!exists(bat)) return false;
 	std::wstring cmd = L"cmd.exe /c start \"\" \"" + utf8ToWide(bat) + L"\"";
 	STARTUPINFOW si {};
@@ -671,7 +668,7 @@ static bool startBuilder()
 	CloseHandle(pi.hProcess);
 	return true;
 #else
-	const std::string sh = path("build_game.sh");
+	const std::string sh = path(GAME.builderLinux);
 	if (!exists(sh)) return false;
 	const std::string q = "'" + sh + "'";
 	for (const char *t : { "konsole -e", "gnome-terminal --", "xfce4-terminal -x", "x-terminal-emulator -e", "xterm -e" }) {
@@ -703,8 +700,8 @@ public:
 	}
 	// one renderer (the project's own, always sorting per pixel): no API or sorting choice
 	bool hasRow(VnbaRow row) override { return row != VR_ADVANCED && row != VR_SORT; }
-	int cheatCount() override { return (int)std::size(kCheats); }
-	std::string cheatName(int i) override { return english() ? kCheats[i].en : kCheats[i].es; }
+	int cheatCount() override { return GAME.cheatCount; }
+	std::string cheatName(int i) override { return english() ? GAME.cheats[i].en : GAME.cheats[i].es; }
 	std::string value(VnbaRow row) override
 	{
 		char v[96] = "";
@@ -924,7 +921,7 @@ public:
 	VnbaMenuStatus status() override
 	{
 		VnbaMenuStatus s;
-		if (exists(romPath)) s.rom = "virnba.zip";
+		if (exists(romPath)) s.rom = GAME.romZip;
 		s.blocks = core.retro_vnba_block_count ? core.retro_vnba_block_count() : 0;
 		s.graphics = useVk ? "Vulkan · " + vkp::deviceName().substr(0, vkp::deviceName().find(" (")) : std::string("OpenGL 4.3") + T(" · por píxel", " · per pixel");
 		if (pad) s.gamepad = SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "Gamepad";
@@ -971,8 +968,8 @@ int main(int argc, char **argv)
 	dataDir = path("data");
 	saveDir = path("data/saves");
 	mkdir_p(dataDir.c_str()); mkdir_p(saveDir.c_str());
-	romPath = path("roms/virnba.zip");
-	if (!exists(romPath) && exists(path("virnba.zip"))) romPath = path("virnba.zip");
+	romPath = path(std::string("roms/") + GAME.romZip);
+	if (!exists(romPath) && exists(path(GAME.romZip))) romPath = path(GAME.romZip);
 	const bool generating = getenv("VNBA_GENERATE") != nullptr;
 #ifdef _WIN32
 	_putenv_s("VNBA_DATA_DIR", dataDir.c_str());
@@ -1043,13 +1040,15 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 	core.retro_init();
 
 	if (!exists(romPath))
-		message("No se encuentra roms/virnba.zip. Copia tu romset en la carpeta 'roms'.", "roms/virnba.zip not found. Copy your romset to the 'roms' folder.");
+		message(std::string("No se encuentra roms/") + GAME.romZip + ". Copia tu romset en la carpeta 'roms'.",
+				std::string("roms/") + GAME.romZip + " not found. Copy your romset to the 'roms' folder.");
 	else {
 		retro_game_info gi { romPath.c_str(), nullptr, 0, nullptr };
 		gameLoaded = core.retro_load_game(&gi);
 		if (gameLoaded && hw.context_reset) hw.context_reset();
 		if (!gameLoaded)
-			message("No se ha podido cargar el juego (¿falta data/naomi.zip la primera vez?).", "The game could not be loaded (is data/naomi.zip missing the first time?).");
+			message(std::string("No se ha podido cargar el juego (¿falta data/") + GAME.biosZip + " la primera vez?).",
+					std::string("The game could not be loaded (is data/") + GAME.biosZip + " missing the first time?).");
 	}
 	retro_system_av_info av {};
 	if (gameLoaded) { core.retro_get_system_av_info(&av); if (!useVk) ensureFbo(av.geometry.max_width, av.geometry.max_height); }

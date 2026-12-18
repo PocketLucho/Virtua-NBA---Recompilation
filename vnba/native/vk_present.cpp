@@ -1,5 +1,6 @@
 // VIRTUA NBA - RECOMP: the program's Vulkan presentation (see vk_present.h).
 #include "vk_present.h"
+#include "vnba/game/vnba_game.h"
 #include "vnba/render/vnba_vk_api.h"
 #include "vnba/render/vnba_vk_spirv.h"
 #include <SDL_vulkan.h>
@@ -366,7 +367,7 @@ bool init(SDL_Window *window, bool vsync, std::string& error)
 	std::vector<const char *> exts(n);
 	SDL_Vulkan_GetInstanceExtensions(window, &n, exts.data());
 	VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-	app.pApplicationName = "Virtua NBA Recomp";
+	app.pApplicationName = vnba::game::profile().libraryName;
 	app.apiVersion = VK_API_VERSION_1_3;
 	VkInstanceCreateInfo ici { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 	ici.pApplicationInfo = &app;

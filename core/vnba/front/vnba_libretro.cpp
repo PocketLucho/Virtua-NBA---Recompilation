@@ -20,6 +20,7 @@
 //  - save states, the main RAM (cheats), and the AOT module's block count.
 // Folders: data = $VNBA_DATA_DIR, or <system>/dc. Backup RAM and EEPROM: <save>/reicast/<zip
 // name>.nvmem / .eeprom (or next to the zip when the save folder is the game's).
+#include "vnba/game/vnba_game.h"
 #include "types.h"
 #include "emulator.h"
 #include "serialize.h"
@@ -495,7 +496,7 @@ bool retro_load_game_special(unsigned, const retro_game_info *, size_t) { return
 
 void retro_get_system_info(retro_system_info *info)
 {
-	info->library_name = "Virtua NBA Recomp";
+	info->library_name = vnba::game::profile().libraryName;
 	info->library_version = "phase 2";
 	info->valid_extensions = "zip";
 	info->need_fullpath = true;

@@ -18,6 +18,7 @@
 // The executor checks each block against the RAM (hash of its code) before running it, so a
 // block is only ever used for the code it was made from.
 #include "vnba/gen/vnba_gen_version.h"
+#include "vnba/game/vnba_game.h"
 #include "types.h"
 #include "vnba/cpu/vnba_block.h"
 #include "hw/sh4/sh4_if.h"
@@ -40,8 +41,9 @@ namespace {
 using vnba::sh4::BlockEnd;
 using vnba::sh4::BlockInfo;
 
-constexpr u32 kProgStart = 0x0C020000;	// the program image, loaded verbatim from the ROM
-constexpr u32 kProgEnd = 0x0C220000;
+// the program image, loaded verbatim from the ROM (the game's profile)
+#define kProgStart (vnba::game::profile().progStart)
+#define kProgEnd (vnba::game::profile().progEnd)
 constexpr u32 kFpuMask = 0x00180003;	// PR, SZ, RM: what the code of a block depends on
 
 bool inProgram(u32 a)

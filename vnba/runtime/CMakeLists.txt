@@ -20,6 +20,11 @@ set(DEPS "${CORE}/deps")
 # library linked into the project's program (vnba/native)
 add_library(vnba_runtime_objs OBJECT)
 
+# the game: its profile and patches (core/vnba/game/vnba_game.h)
+set(VNBA_GAME_DIR "${ROOT}/vnba/game" CACHE PATH "The game's sources (profile, patches)")
+file(GLOB VNBA_GAME_SOURCES CONFIGURE_DEPENDS "${VNBA_GAME_DIR}/*.cpp")
+target_sources(vnba_runtime_objs PRIVATE ${VNBA_GAME_SOURCES})
+
 target_sources(vnba_runtime_objs PRIVATE
 	# ---- the project's own code ----
 	${CORE}/vnba/front/vnba_libretro.cpp		# entry point, controls, sound, options, paths

@@ -2,6 +2,7 @@
 // Drawing engine ported from Planet Harriers - Recomp (emu/ui.c, same author): a premultiplied RGBA
 // canvas drawn on the CPU with anti-aliased shapes and stb_truetype text.
 // Look: deep navy arena panels, basketball-orange / gold accents, light-blue details, large type.
+#include "vnba/game/vnba_game.h"
 #include "vnba_menu.h"
 #include <algorithm>
 #include <cmath>
@@ -244,7 +245,7 @@ int rows(int p, Row *r)
 		add(VR_CONTINUE, K_ACTION); add(VR_RESET, K_ACTION); add(VR_SAVE, K_ACTION); add(VR_LOAD, K_ACTION);
 		add(VR_SLOT, K_CHOICE); add(VR_QUIT, K_ACTION); break;
 	case P_VIDEO:
-		add(VR_RES, K_CHOICE); add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_TEXFILTER, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
+		add(VR_RES, K_CHOICE); if (vnba::game::profile().widescreen) add(VR_WIDE, K_TOGGLE); add(VR_FXAA, K_TOGGLE); add(VR_TEXFILTER, K_TOGGLE); add(VR_SORT, K_TOGGLE); add(VR_API, K_CHOICE);
 		add(VR_VSYNC, K_TOGGLE); add(VR_FULL, K_TOGGLE); add(VR_FPS, K_TOGGLE); break;
 	case P_AUDIO:
 		add(VR_VOL, K_SLIDER); add(VR_LATENCY, K_CHOICE); add(VR_DSP, K_TOGGLE); break;
@@ -561,10 +562,12 @@ void drawLauncher(double t)
 	backdrop(t);
 	float x = 80 * S;
 	text(F_BOLD, (int)(24 * S), x, 64 * S, T("SEGA NAOMI  ·  RECOMPILACIÓN ESTÁTICA", "SEGA NAOMI  ·  STATIC RECOMPILATION"), kHolo, 0.95f, 0, 3 * S);
-	text_glow(F_TITLE, (int)(76 * S), x - 4 * S, 96 * S, "VIRTUA", kGold, kOrange, 0.12f, 0, 4 * S, (int)(8 * S));
-	float nw = text_w(F_TITLE, (int)(76 * S), "NBA", 4 * S);
-	text_glow(F_TITLE, (int)(76 * S), x - 4 * S, 176 * S, "NBA", kGold, kOrange, 0.12f, 0, 4 * S, (int)(8 * S));
-	ball(x + nw + 58 * S, 176 * S + 42 * S, 36 * S, 1);
+	const vnba::game::Profile& g = vnba::game::profile();
+	text_glow(F_TITLE, (int)(76 * S), x - 4 * S, 96 * S, g.menuTitle[0], kGold, kOrange, 0.12f, 0, 4 * S, (int)(8 * S));
+	float nw = text_w(F_TITLE, (int)(76 * S), g.menuTitle[1], 4 * S);
+	text_glow(F_TITLE, (int)(76 * S), x - 4 * S, 176 * S, g.menuTitle[1], kGold, kOrange, 0.12f, 0, 4 * S, (int)(8 * S));
+	if (g.menuEmblem == 1)
+		ball(x + nw + 58 * S, 176 * S + 42 * S, 36 * S, 1);
 	rrect_h(x, 272 * S, 520 * S, 4 * S, 2 * S, kOrange, 1, kGold, 0.0f);
 	const char *items4[4] = { T("Iniciar partida", "Start game"), T("Juego en red", "Online play"), T("Ajustes", "Settings"), T("Salir", "Quit") };
 	const char *items3[3] = { items4[0], items4[2], items4[3] };
@@ -613,7 +616,7 @@ void drawPages(double t)
 	float ph = 600 * S, px = (CW - pw) / 2, py = 40 * S;
 	panel(px, py, pw, ph);
 	text_glow(F_TITLE, (int)(40 * S), px + 36 * S, py + 26 * S, pause ? T("PAUSA", "PAUSED") : T("AJUSTES", "SETTINGS"), kGold, kOrange, 0.10f, 0, 3 * S, (int)(5 * S));
-	text(F_BOLD, (int)(22 * S), px + pw - 36 * S, py + 38 * S, "VIRTUA NBA", kHolo, 0.8f, 2, 3 * S);
+	text(F_BOLD, (int)(22 * S), px + pw - 36 * S, py + 38 * S, (std::string(vnba::game::profile().menuTitle[0]) + " " + vnba::game::profile().menuTitle[1]).c_str(), kHolo, 0.8f, 2, 3 * S);
 	// tabs
 	float tx = px + 36 * S, ty = py + 92 * S;
 	for (int p = firstPage(); p < P_N; p++) {

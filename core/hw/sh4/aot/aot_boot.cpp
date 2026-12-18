@@ -1,4 +1,4 @@
-// BIOS-free boot for the Virtua NBA recompilation.
+// BIOS-free boot for the NAOMI recompilations (entry point and BIOS windows: the game's profile).
 //
 // The NAOMI BIOS only has to run once: when the game reaches its entry point (gamePC,
 // 0x0C020500) the complete machine state is captured into a boot snapshot. Later launches
@@ -12,6 +12,7 @@
 //   VNBA_BOOT_SNAPSHOT=path   snapshot file (default: <data dir>/vnba_boot.state)
 //   VNBA_BIOS_BOOT=1          ignore the snapshot and boot through the BIOS
 #include "aot_boot.h"
+#include "vnba/game/vnba_game.h"
 #include "types.h"
 #include "serialize.h"
 #include "stdclass.h"
@@ -35,24 +36,22 @@ namespace {
 
 constexpr u32 MAGIC = 0x544F4256;	// "VBOT"
 constexpr u32 FORMAT = 2;
-// BIOS ROM ranges the game reads after its entry point (measured with VNBA_BIOS_WATCH):
-// null-pointer reads of the header, an ID string, the service-routine table and the
-// BIOS identification block at the end of the ROM.
-struct Window { u32 start, size; };
-constexpr Window BIOS_WINDOWS[] = {
-	{ 0x000000, 0x100 },
-	{ 0x010F00, 0x200 },
-	{ 0x060000, 0x8000 },
-	{ 0x1FFC00, 0x400 },
+using Window = vnba::game::BiosWindow;
+// BIOS ROM ranges the game reads after its entry point (the game's profile)
+struct Windows {
+	const Window *begin() const { return vnba::game::profile().biosWindows; }
+	const Window *end() const { return begin() + vnba::game::profile().biosWindowCount; }
+	size_t size() const { return vnba::game::profile().biosWindowCount; }
 };
-constexpr u32 windowBytes()
+constexpr Windows BIOS_WINDOWS{};
+u32 windowBytes()
 {
 	u32 n = 0;
 	for (const Window& w : BIOS_WINDOWS)
 		n += w.size;
 	return n;
 }
-constexpr u32 GAME_ENTRY = 0x0C020500;
+#define GAME_ENTRY (vnba::game::profile().entry)
 
 struct Header {
 	u32 magic;
@@ -76,7 +75,13 @@ int regionIndex(int region)
 std::string regionSnapshotPath(int region)
 {
 	static const char * const names[] { "jp", "us", "ex", "kr" };
-	return get_writable_data_path(std::string("vnba_boot_") + names[regionIndex(region)] + ".state");
+	return get_writable_data_path(std::string(vnba::game::profile().id) + "_boot_" + names[regionIndex(region)] + ".state");
+}
+
+// snapshot made by earlier versions (USA BIOS)
+std::string legacySnapshotPath()
+{
+	return get_writable_data_path(std::string(vnba::game::profile().id) + "_boot.state");
 }
 
 bool validSnapshot(const std::string& file)
@@ -101,8 +106,8 @@ void init()
 	{
 		// One snapshot per BIOS region: the game shows region specific screens and texts
 		path = regionSnapshotPath(config::Region);
-		if (!validSnapshot(path) && regionIndex(config::Region) == 1 && validSnapshot(get_writable_data_path("vnba_boot.state")))
-			path = get_writable_data_path("vnba_boot.state");	// snapshot made by earlier versions (USA BIOS)
+		if (!validSnapshot(path) && regionIndex(config::Region) == 1 && validSnapshot(legacySnapshotPath()))
+			path = legacySnapshotPath();	// snapshot made by earlier versions (USA BIOS)
 	}
 	if (getenv("VNBA_BIOS_BOOT") != nullptr)
 		return;
@@ -113,19 +118,16 @@ void init()
 } // namespace
 
 // ---- Widescreen ----
-// VNBA_WS_MODE / product default:
-//   "cull"    (default) keep the game's 4:3 projection (HUD untouched), let the renderer draw the
-//             area outside 4:3 (Flycast widescreen), and widen the game's frustum culling planes so
-//             crowd, players and baskets are not discarded at the sides. Done by a hook that runs
-//             right after the game computes its camera planes (block 0x0C0C1EF6).
-//   "stretch" make the game's camera 16:9 (aspect literals) and stretch the 4:3 frame to 16:9.
-//   "off"     original 4:3 behaviour.
+// VNBA_WS_MODE=stretch|cull|off, or the product setting: the mode passed to the game's patches
+// (vnba::game::Widescreen; games without a native widescreen mode always get Off).
 extern u32 aot_hook_pc, aot_hook_pc2;
 enum class WsMode { Off, Cull, Stretch };
 static WsMode wsMode()
 {
 	// Evaluated at every boot / reset: the menu changes it and resets the game
 	const WsMode m = [] {
+		if (!vnba::game::profile().widescreen)
+			return WsMode::Off;
 		const char *e = getenv("VNBA_WS_MODE");
 		if (e == nullptr && getenv("VNBA_NATIVE_WS") != nullptr)
 			e = getenv("VNBA_NATIVE_WS")[0] == '0' ? "off" : "stretch";
@@ -146,102 +148,17 @@ bool vnba_native_widescreen()
 	return wsMode() != WsMode::Off;
 }
 
-constexpr u32 CAMERA_SLOPE_X = 0x0C18E860, CAMERA_SCALE_X = 0x0C18E898, CAMERA_BOUND = 0x0C18E868;
-constexpr u32 CAMERA_PLANES = 0x0C2DD5F0;	// 4 planes (x, y, z, d): left, right, top, bottom
-constexpr u32 CAMERA_EDGE_DIST = 0x0C2DD630;	// sqrt(f^2 + (W/2)^2): distance to the screen edge
-constexpr u32 CAMERA_SCREEN_SCALE = 0x0C2DD64C;	// f in pixels
-constexpr float WIDEN = (16.f / 9.f) / (4.f / 3.f);
-
-static float rf(u32 a) { u32 u = addrspace::read32(a); float f; memcpy(&f, &u, 4); return f; }
-static void wf(u32 a, float v) { u32 u; memcpy(&u, &v, 4); addrspace::write32(a, u); }
-
-// Runs after the game has computed its camera frustum planes for the current camera
-constexpr u32 HOOK_CAMERA = 0x0C0C1EF6;	// camera planes / view slopes computed
-constexpr u32 HOOK_PLAYER_CULL = 0x0C05715E;	// fr14/fr15 = horizontal/vertical tan(fov/2) for the player visibility loop
-
+// the game's patches for the selected mode (vnba/game): after every boot and reset
 void aot_run_hook(u32 pc, Sh4Context *ctx)
 {
-	if (wsMode() != WsMode::Cull)
-		return;
-	if (pc == HOOK_PLAYER_CULL)
-	{
-		static float extra = getenv("VNBA_WS_PLAYER_X") ? atof(getenv("VNBA_WS_PLAYER_X")) : 1.f;
-		ctx->fr[14] *= WIDEN * extra;	// horizontal tan(fov/2); fr15 is the vertical one
-		static int dbg = getenv("VNBA_WS_DEBUG") ? 20 : 0;
-		if (dbg > 0) { dbg--; fprintf(stderr, "WSHOOK player fr15=%g fr13=%g fr14=%g\n", ctx->fr[15], ctx->fr[13], ctx->fr[14]); }
-		return;
-	}
-	for (u32 plane = 0; plane < 2; plane++)
-	{
-		u32 a = CAMERA_PLANES + plane * 0x10;
-		float c = rf(a), z = rf(a + 8);
-		if (c == 0.f)
-			continue;
-		static float extra = getenv("VNBA_WS_PLANE_X") ? atof(getenv("VNBA_WS_PLANE_X")) : 1.f;
-		float t = z / std::fabs(c) * WIDEN * extra;
-		float n = 1.f / std::sqrt(1.f + t * t);
-		wf(a, c > 0 ? n : -n);
-		wf(a + 8, t * n);
-	}
-	// Horizontal projection scale used by the per-object/strip visibility tests
-	// (0x0C0C22E6 / 0x0C0C24EC / 0x0C0C27D0): slopeX, slopeY, distX, distY, bound
-	static float lastSx;
-	float sx = rf(CAMERA_SLOPE_X);
-	if (sx != lastSx)	// not yet widened since the game last computed it
-	{
-		static float extra = getenv("VNBA_WS_SLOPE_X") ? atof(getenv("VNBA_WS_SLOPE_X")) : 1.f;
-		sx /= WIDEN * extra;	// projection scale (f / half-width): smaller = wider view
-	}
-	lastSx = sx;
-	wf(CAMERA_SLOPE_X, sx);
-	static int dbg = getenv("VNBA_WS_DEBUG") ? 20 : 0;
-	if (dbg > 0) { dbg--; fprintf(stderr, "WSHOOK sx=%g base=%g\n", sx, rf(CAMERA_SCALE_X)); }
-	float dx = rf(CAMERA_SCALE_X) * sx;
-	float dy = rf(CAMERA_EDGE_DIST + 4);
-	wf(CAMERA_EDGE_DIST, dx);
-	wf(CAMERA_BOUND, dx > dy ? dx : dy);
+	if (vnba::game::profile().runHook)
+		vnba::game::profile().runHook(pc, ctx);
 }
 
 static void applyGamePatches()
 {
-	switch (wsMode())
-	{
-	case WsMode::Off:
-	{
-		// back to the original 4:3 picture (after a reset from widescreen)
-		extern float vnba_sprite_squeeze;
-		extern bool vnba_sprite_fill_edges;
-		vnba_sprite_squeeze = 1.f;
-		vnba_sprite_fill_edges = false;
-		config::Widescreen.override(false);
-		config::ScreenStretching.override(100);
-		return;
-	}
-	case WsMode::Cull:
-		aot_hook_pc = HOOK_CAMERA;
-		aot_hook_pc2 = HOOK_PLAYER_CULL;
-		config::Widescreen.override(true);
-		config::ScreenStretching.override(100);
-		NOTICE_LOG(BOOT, "VNBA: widescreen (game culling widened, HUD 4:3)");
-		return;
-	case WsMode::Stretch:
-		break;
-	}
-	wf(0x0C04F0CC, 16.f / 9.f);	// full-screen viewport aspect literal (was 4/3)
-	wf(0x0C04F0D8, 8.f / 9.f);	// split-screen viewport aspect literal (was 2/3)
-	wf(0x0C13ACD8, 16.f / 9.f);	// already-initialized viewport descriptors
-	wf(0x0C13AE40, 8.f / 9.f);
-	wf(0x0C13AFA8, 8.f / 9.f);
-	config::Widescreen.override(false);	// the game now renders the wide view itself
-	config::ScreenStretching.override(133);	// 4:3 frame -> 16:9 display
-	// The 2D HUD is drawn with sprites: squeeze them so they keep 4:3 proportions
-	// once the frame is stretched.
-	extern float vnba_sprite_squeeze, vnba_sprite_keep_z;
-	vnba_sprite_squeeze = getenv("VNBA_HUD_STRETCH") ? 1.f : 0.75f;
-	extern bool vnba_sprite_fill_edges;
-	vnba_sprite_fill_edges = getenv("VNBA_2D_NOFILL") == nullptr;
-	vnba_sprite_keep_z = getenv("VNBA_HUD_KEEP_Z") ? atof(getenv("VNBA_HUD_KEEP_Z")) : 0.f;
-	NOTICE_LOG(BOOT, "VNBA: widescreen (16:9 camera, 4:3 HUD)");
+	if (vnba::game::profile().applyPatches)
+		vnba::game::profile().applyPatches((vnba::game::Widescreen)wsMode());
 }
 
 bool aot_boot_snapshot_available()
@@ -258,7 +175,7 @@ bool aot_boot_use_fallback()
 	if (available || getenv("VNBA_BOOT_SNAPSHOT") != nullptr)
 		return available;
 	const std::string candidates[] {
-		regionSnapshotPath(1), get_writable_data_path("vnba_boot.state"), regionSnapshotPath(2), regionSnapshotPath(0), regionSnapshotPath(3)
+		regionSnapshotPath(1), legacySnapshotPath(), regionSnapshotPath(2), regionSnapshotPath(0), regionSnapshotPath(3)
 	};
 	for (const std::string& c : candidates)
 		if (validSnapshot(c))
@@ -296,7 +213,7 @@ bool aot_boot_hook(u32 pc)
 			if (raw) fclose(raw);
 			throw FlycastException("Cannot read boot snapshot " + path);
 		}
-		if (h.biosWindows != std::size(BIOS_WINDOWS) || h.biosWindowBytes != windowBytes())
+		if (h.biosWindows != BIOS_WINDOWS.size() || h.biosWindowBytes != windowBytes())
 		{
 			fclose(raw);
 			throw FlycastException("Incompatible boot snapshot " + path);
@@ -339,7 +256,7 @@ bool aot_boot_hook(u32 pc)
 		std::vector<u8> packed(packedLen);
 		if (compress2(packed.data(), &packedLen, state.data(), state.size(), 6) != Z_OK)
 			return false;
-		Header h{ MAGIC, FORMAT, GAME_ENTRY, (u32)std::size(BIOS_WINDOWS), windowBytes(), (u32)state.size(), (u32)packedLen };
+		Header h{ MAGIC, FORMAT, GAME_ENTRY, (u32)BIOS_WINDOWS.size(), windowBytes(), (u32)state.size(), (u32)packedLen };
 		std::vector<u8> window;
 		for (const Window& w : BIOS_WINDOWS)
 			window.insert(window.end(), nvmem::getBiosData() + w.start, nvmem::getBiosData() + w.start + w.size);
@@ -402,7 +319,7 @@ bool aot_generate_with_dynarec()
 		{
 			file = regionSnapshotPath(config::Region);
 			if (!validSnapshot(file) && regionIndex(config::Region) == 1)
-				file = get_writable_data_path("vnba_boot.state");
+				file = legacySnapshotPath();
 		}
 		return !validSnapshot(file);
 	}();
