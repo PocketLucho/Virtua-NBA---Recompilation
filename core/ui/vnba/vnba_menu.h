@@ -17,6 +17,7 @@ enum VnbaRow {
 	VR_RES, VR_WIDE, VR_FXAA, VR_TEXFILTER, VR_SORT, VR_API, VR_VSYNC, VR_FULL, VR_FPS,
 	VR_VOL, VR_LATENCY, VR_DSP, VR_CHEAT, VR_NOCHEATS,
 	VR_REGION, VR_LANG, VR_SHOWL, VR_ADVANCED,
+	VR_UPDATE, VR_UPDATE_AUTO, VR_REBUILD,	// system page: updates from GitHub, building the game code again
 	VR_BIND, VR_BINDRESET,	// controls page: one row per game input (arg), restore defaults
 	VR_NET_INFO, VR_NET_HOST, VR_NET_ADDR, VR_NET_JOIN, VR_NET_DELAY, VR_NET_PORT, VR_NET_LEAVE,	// online page
 };

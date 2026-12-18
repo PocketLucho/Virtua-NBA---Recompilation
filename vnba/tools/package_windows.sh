@@ -11,7 +11,7 @@ OUT="${1:-$ROOT/dist}"
 export LLVM_MINGW
 
 NATIVE="$ROOT/build-win-native"
-cmake -S "$ROOT/vnba/native" -B "$NATIVE" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S "$ROOT/vnba/native" -B "$NATIVE" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVNBA_VERSION="${VNBA_VERSION:-}" \
 	-DCMAKE_TOOLCHAIN_FILE="$ROOT/vnba/tools/mingw-toolchain.cmake"
 ninja -C "$NATIVE"
 

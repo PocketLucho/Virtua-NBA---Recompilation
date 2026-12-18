@@ -1,6 +1,6 @@
 # Estado — Virtua NBA Recomp
 
-Última actualización: 2026-12-11
+Última actualización: 2026-12-18
 
 ## Funciona
 
@@ -23,6 +23,24 @@
     hash de la RAM en tiempo de guest; idéntica a Flycast en 360.000 timeslices.
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
+
+## Novedades (2026-12-18) — actualizador y paquete de Linux con el programa propio
+
+- **Ajustes > Sistema > Actualizaciones** (`vnba/native/updater.cpp`): consulta
+  `api.github.com/repos/PocketLucho/Virtua-NBA---Recompilation/releases/latest` (WinHTTP en Windows,
+  curl/wget en Linux), descarga el paquete de su sistema en `update/` e instala con un script aparte
+  (PowerShell + robocopy en Windows, sh + tar en Linux) que espera a que el programa se cierre, copia
+  encima sin tocar `vnba.ini` y lo vuelve a abrir. "Buscar al iniciar" (`update_check`) avisa en el menú.
+- Versión del programa: la etiqueta `v*` entra al compilar (`VNBA_VERSION` → `VNBA_RELEASE_TAG`) y se ve
+  en el menú. Hay versión nueva si la etiqueta cambia y la release es del mismo día de compilación o
+  posterior (así una compilación local no se "actualiza" a una release antigua).
+- Versión del generador (`core/vnba/gen/vnba_gen_version.h`, ahora 2): queda grabada en el módulo del
+  juego (`vnba_game_gen_version`); si el módulo es de un generador anterior el menú propone
+  **Reconstruir el código del juego**, que abre CONSTRUIR_JUEGO.bat / build_game.sh y cierra el programa.
+- **Paquete de Linux**: todavía compilaba el motor de Flycast; ahora lleva el programa propio
+  (runtime estático, libstdc++/libgcc estáticas; sólo necesita libc/libm). `build_game.sh` genera con
+  `VNBA_GENERATE` como en Windows. Probado de punta a punta: paquete → build_game.sh (5,5 min) → partido.
+- Probado en Linux contra la API real: comprobar, descargar e instalar en una copia de prueba.
 
 ## Novedades (2026-12-13) — juego en red para dos jugadores
 

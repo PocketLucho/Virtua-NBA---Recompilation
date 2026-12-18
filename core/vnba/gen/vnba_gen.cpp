@@ -17,6 +17,7 @@
 //  4. splits them into 32 files plus the table the program looks blocks up in.
 // The executor checks each block against the RAM (hash of its code) before running it, so a
 // block is only ever used for the code it was made from.
+#include "vnba/gen/vnba_gen_version.h"
 #include "types.h"
 #include "vnba/cpu/vnba_block.h"
 #include "hw/sh4/sh4_if.h"
@@ -553,6 +554,7 @@ public:
 			fprintf(f, "\t{ 0x%08Xu, 0x%06Xu, 0x%08Xu, %uu, %s },\n", b->vaddr, b->fpu, b->hash, b->size, b->name.c_str());
 		fputs("};\nconst size_t aot_block_count = sizeof(aot_blocks) / sizeof(aot_blocks[0]);\n", f);
 		fprintf(f, "u32 vnba_link[%zu];\n", items.size());
+		fprintf(f, "extern const unsigned vnba_gen_version = %d;\n", VNBA_GEN_VERSION);
 		fclose(f);
 		fprintf(stderr, "VNBA generator: %zu blocks in %d files -> %s\n", items.size(), units, outDir);
 		return true;

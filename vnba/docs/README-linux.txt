@@ -29,9 +29,16 @@ STEAMOS (Steam Deck / Legion Go S)
    will be in your library. The gamepad works directly; the settings menu opens with the
    Tab key or the button mapped in the controls options.
 
-This package contains nothing from the game. libvnba_game.so and data/vnba_boot_*.state are
-generated from your files: do not share them. GPL v2 license (based on Flycast).
-Source code: https://github.com/PocketLucho/Virtua-NBA---Recompilation
+MENU AND OPTIONS: the same as on Windows (Tab key): OpenGL or Vulkan graphics, 16:9 widescreen,
+antialiasing, internal resolution, smooth 2D images, FPS, button remapping, cheats and online play
+for 2 players (UDP port 19713). See the Windows package's README.txt or the project README.
 
-PHASE 2 PREVIEW (experimental): ./VirtuaNBA-Native is the project's own program, with the same
-menus. It uses the same libvnba_game.so. No online play or button remapping yet.
+UPDATES: Settings > System > Updates looks for a new version on GitHub. If there is one, press again
+to download it and once more to install it: the program closes, updates itself and opens again (your
+settings, save states and the built game are kept). "Check at start" tells you in the menu when a new
+version is out. If the new version improves the game code, the menu says so: use
+Settings > System > Build the game code again.
+
+This package contains nothing from the game. libvnba_game.so and data/vnba_boot_*.state are
+generated from your files: do not share them. GPL v2 license (it started from Flycast; the program
+is now the project's own code). Source code: https://github.com/PocketLucho/Virtua-NBA---Recompilation

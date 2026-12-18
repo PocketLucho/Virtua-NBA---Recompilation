@@ -28,6 +28,8 @@ jobs:
           curl -sL -o lm.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20251104/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64.tar.xz
           tar -xf lm.tar.xz -C $HOME
       - name: Build package
+        env:
+          VNBA_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
         run: LLVM_MINGW=$HOME/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 vnba/tools/package_windows.sh $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
@@ -46,6 +48,8 @@ jobs:
           sudo apt-get install -y build-essential cmake ninja-build libsdl2-dev \
             libudev-dev libpulse-dev libasound2-dev libgl-dev zlib1g-dev
       - name: Build package
+        env:
+          VNBA_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
         run: vnba/tools/package_linux.sh $PWD/dist
       - uses: actions/upload-artifact@v4
         with:
@@ -66,7 +70,8 @@ jobs:
         run: |
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="${{ inputs.version }}"; fi
           cat > notes.md <<'NOTES'
-          Engine + builder for Windows x64 and Linux x86_64. **No game code, ROM or BIOS included.**
+          Program + builder for Windows x64 and Linux x86_64. **No game code, ROM or BIOS included.**
+          Already installed? Settings > System > Check for updates installs it from the program.
 
           1. Copy `virnba.zip` to `roms/` and `naomi.zip` to `data/`.
           2. Windows: run `BUILD_GAME.bat` (or `CONSTRUIR_JUEGO.bat`) once. Linux: run `./build_game.sh` once.

@@ -268,7 +268,8 @@ int rows(int p, Row *r)
 		if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
 		break;
 	case P_SYSTEM:
-		add(VR_REGION, K_CHOICE); add(VR_LANG, K_CHOICE); add(VR_SHOWL, K_TOGGLE); add(VR_ADVANCED, K_ACTION); break;
+		add(VR_REGION, K_CHOICE); add(VR_LANG, K_CHOICE); add(VR_SHOWL, K_TOGGLE);
+		add(VR_UPDATE, K_TEXT); add(VR_UPDATE_AUTO, K_TOGGLE); add(VR_REBUILD, K_ACTION); add(VR_ADVANCED, K_ACTION); break;
 	}
 	if (n == 0) r[n++] = { VR_NOCHEATS, K_INFO, 0 };
 	return n;
@@ -310,6 +311,9 @@ std::string rowLabel(const Row& r)
 	case VR_CHEAT: return host->cheatName(r.arg);
 	case VR_BIND: return host->bindName(r.arg);
 	case VR_NET_INFO: return host->netStatus();
+	case VR_UPDATE: return T("Actualizaciones", "Updates");
+	case VR_UPDATE_AUTO: return T("Buscar al iniciar", "Check at start");
+	case VR_REBUILD: return T("Reconstruir el código del juego", "Build the game code again");
 	case VR_NET_HOST: return T("Crear partida (anfitrión)", "Host a game");
 	case VR_NET_ADDR: return T("Dirección del anfitrión", "Host's address");
 	case VR_NET_JOIN: return T("Unirse a la partida", "Join the game");
@@ -352,6 +356,9 @@ const char *rowHelp(const Row& r)
 	case VR_NOCHEATS: return "";
 	case VR_BIND: return T("Intro o A y pulsa la tecla o el botón nuevo (Esc cancela). La cruceta y el stick siguen moviendo.", "Enter or A, then press the new key or button (Esc cancels). The d-pad and stick still move.");
 	case VR_NET_INFO: return "";
+	case VR_UPDATE: return T("Busca una versión nueva en GitHub; si la hay, la descarga y la instala al reiniciar (tu configuración y el juego se conservan).", "Looks for a new version on GitHub; if there is one, downloads it and installs it on restart (your settings and the game stay).");
+	case VR_UPDATE_AUTO: return T("Al abrir el programa mira si hay versión nueva y lo avisa.", "When the program opens, checks for a new version and tells you.");
+	case VR_REBUILD: return T("Cierra el programa y vuelve a generar el código del juego (tras una actualización que lo mejore).", "Closes the program and generates the game code again (after an update that improves it)."); 
 	case VR_NET_HOST: return T("Espera a que otro jugador se una. Él necesita tu IP pública (abre el puerto en el router) o la de una VPN.", "Waits for another player. They need your public IP (forward the port on the router) or a VPN one.");
 	case VR_NET_ADDR: return T("Intro para escribir la IP o el nombre del anfitrión; Intro otra vez para guardarla.", "Enter to type the host's IP or name; Enter again to keep it.");
 	case VR_NET_JOIN: return T("Se conecta al anfitrión; su partida (y su configuración del juego) pasa a tu equipo.", "Connects to the host; their game (and its settings) comes to your computer.");
@@ -539,6 +546,10 @@ std::string thousands(size_t n)
 }
 std::string version()
 {
+#ifdef VNBA_RELEASE_TAG
+	if (VNBA_RELEASE_TAG[0])	// the GitHub release this program belongs to
+		return VNBA_RELEASE_TAG;
+#endif
 	static const char *m[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
 	const char *d = __DATE__;	// "Nov 28 2026"
 	int mo = 1; for (int i = 0; i < 12; i++) if (!strncmp(d, m[i], 3)) mo = i + 1;

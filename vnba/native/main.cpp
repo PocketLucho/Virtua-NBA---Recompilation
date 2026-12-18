@@ -14,6 +14,11 @@
 #include "libretro.h"
 #include "ui/vnba/vnba_menu.h"
 #include "vk_present.h"
+#include "updater.h"
+#include "vnba/gen/vnba_gen_version.h"
+#ifdef VNBA_STATIC_RUNTIME
+extern "C" unsigned vnba_module_gen_version();
+#endif
 #ifdef VNBA_NETPLAY
 #include "netplay.h"
 extern "C" void retro_vnba_set_threaded(bool on);
@@ -45,6 +50,16 @@ extern "C" void retro_vnba_set_threaded(bool on);
 static std::string exeDir;
 static std::string path(const std::string& rel) { return exeDir + "/" + rel; }
 static bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+static void makeDir(const std::string& p) { mkdir_p(p.c_str()); }
+#ifdef _WIN32
+static std::wstring utf8ToWide(const std::string& s)
+{
+	std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0), 0);
+	MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], (int)w.size());
+	if (!w.empty()) w.pop_back();
+	return w;
+}
+#endif
 static long long fileSize(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 ? (long long)st.st_size : 0; }
 
 struct Config
@@ -161,6 +176,8 @@ static bool netSession;		// an online session is running
 static bool netZero;		// online: no local input (the host's fresh start)
 static int editing = -1;	// online page: the text row being typed (VR_NET_ADDR / VR_NET_PORT)
 static std::string editBuf;
+static std::string pendingNotice;	// shown in the menu when it is open
+static bool noticeShown;
 static bool useVk;	// graphics option "Vulkan" (vk_present.cpp), OpenGL otherwise
 static bool gameLoaded, running;	// running = the game has been started from the launcher
 static std::string romPath;
@@ -630,6 +647,42 @@ static void messageBox(const char *text)
 	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, VNBA_TITLE, text, window);
 }
 
+// ============================================================ updates, building the game code
+static void startUpdateCheck()
+{
+	makeDir(path("update"));
+	updater::setDownloadDir(path("update/"));
+	updater::check();
+}
+
+// runs the builder in its own window (the program closes so the game module can be replaced)
+static bool startBuilder()
+{
+#ifdef _WIN32
+	const std::string bat = path("CONSTRUIR_JUEGO.bat");
+	if (!exists(bat)) return false;
+	std::wstring cmd = L"cmd.exe /c start \"\" \"" + utf8ToWide(bat) + L"\"";
+	STARTUPINFOW si {};
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi {};
+	const std::wstring dir = utf8ToWide(path(""));
+	if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) return false;
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return true;
+#else
+	const std::string sh = path("build_game.sh");
+	if (!exists(sh)) return false;
+	const std::string q = "'" + sh + "'";
+	for (const char *t : { "konsole -e", "gnome-terminal --", "xfce4-terminal -x", "x-terminal-emulator -e", "xterm -e" }) {
+		const std::string prog = std::string(t).substr(0, std::string(t).find(' '));
+		if (system(("command -v " + prog + " >/dev/null 2>&1").c_str()) == 0)
+			return system(("cd '" + path("") + "' && setsid " + std::string(t) + " bash " + q + " >/dev/null 2>&1 &").c_str()) == 0;
+	}
+	return false;
+#endif
+}
+
 // ============================================================ menu host
 class NativeHost : public VnbaMenuHost
 {
@@ -673,6 +726,7 @@ public:
 			static const char *es[4] = { "Japón", "EE. UU.", "Exportación", "Corea" }, *e[4] = { "Japan", "USA", "Export", "Korea" };
 			snprintf(v, sizeof(v), "%s", (english() ? e : es)[std::clamp(cfg.geti("region", 1), 0, 3)]);
 			break; }
+		case VR_UPDATE: return updater::status(english());
 		case VR_LANG: {
 			std::string l = cfg.gets("lang", "");
 			snprintf(v, sizeof(v), "%s", l.empty() ? "Auto" : l == "es" ? "Español" : "English");
@@ -727,6 +781,7 @@ public:
 		case VR_FULL: return (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
 		case VR_CHEAT: return cfg.getb(("cheat" + std::to_string(arg)).c_str(), false);
 		case VR_SHOWL: return cfg.getb("show_launcher", true);
+		case VR_UPDATE_AUTO: return cfg.getb("update_check", true);
 		default: return false;
 		}
 	}
@@ -793,6 +848,21 @@ public:
 			cfg.set("lang", std::string(i == 0 ? "" : i == 1 ? "es" : "en"));
 			break; }
 		case VR_SHOWL: cfg.set("show_launcher", onOff(cfg.getb("show_launcher", true))); break;
+		case VR_UPDATE_AUTO: cfg.set("update_check", onOff(cfg.getb("update_check", true))); break;
+		case VR_UPDATE:	// one row: check -> download -> install and restart
+			if (d != 0) return "";
+			switch (updater::state()) {
+			case updater::State::Available: updater::download(); break;
+			case updater::State::Ready: {
+				std::string err;
+				if (!updater::install(path(""), err)) return T("No se pudo instalar: ", "Could not install: ") + err;
+				quit();
+				return "";
+			}
+			case updater::State::Checking: case updater::State::Downloading: break;
+			default: startUpdateCheck(); break;
+			}
+			return "";
 		default: return "";
 		}
 		cfg.save();
@@ -825,6 +895,11 @@ public:
 		}
 		if (row == VR_NET_LEAVE) { netplay::stop(); return T("Has salido de la partida online", "You left the online game"); }
 #endif
+		if (row == VR_REBUILD) {
+			if (!startBuilder()) return T("Cierra el programa y ejecuta build_game", "Close the program and run build_game");
+			quit();
+			return "";
+		}
 		switch (row) {
 		case VR_CONTINUE: resume(); break;
 		case VR_RESET: resetGame(); resume(); break;
@@ -978,6 +1053,17 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 	}
 	retro_system_av_info av {};
 	if (gameLoaded) { core.retro_get_system_av_info(&av); if (!useVk) ensureFbo(av.geometry.max_width, av.geometry.max_height); }
+	// updates: a quiet check at start (the launcher says so if there is a new version)
+	if (cfg.getb("update_check", true) && !generating) startUpdateCheck();
+#ifdef VNBA_STATIC_RUNTIME
+	// game code built by an older generator: suggest building it again
+	if (gameLoaded) {
+		const unsigned gv = vnba_module_gen_version();
+		if (gv > 0 && gv < VNBA_GEN_VERSION)
+			pendingNotice = host.T("Hay mejoras para el código del juego: Ajustes > Sistema > Reconstruir el código del juego.",
+					"The game code can be improved: Settings > System > Build the game code again.");
+	}
+#endif
 #ifdef VNBA_NETPLAY
 	// online play: the host's fresh start, and the state both sides load
 	netplay::Callbacks nc;
@@ -1159,7 +1245,8 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 			if (testKeys && testPos < strlen(testKeys) && --testWait <= 0) {
 				testWait = 20;
 				const char c = testKeys[testPos++];
-				if (c >= 'a' && c <= 'z') {	// tests: that letter key, pressed and released
+				if (c == '.') {}	// tests: a pause
+				else if (c >= 'a' && c <= 'z') {	// tests: that letter key, pressed and released
 					SDL_Event ev {};
 					ev.type = SDL_KEYDOWN; ev.key.state = SDL_PRESSED;
 					ev.key.keysym.scancode = (SDL_Scancode)(SDL_SCANCODE_A + (c - 'a'));
@@ -1173,6 +1260,20 @@ uniform vec4 col; in vec2 uv; out vec4 color; void main() { color = col; })");
 		padBits = inMenu ? 0 : (uint16_t)(keyBits | readPadGame());
 		if (!inMenu) capturing = -1;
 
+		// notices for the menu: a new version found by the check at start, older game code
+		{
+			static updater::State lastUpd = updater::State::Idle;
+			const updater::State u = updater::state();
+			if (u != lastUpd && u == updater::State::Available && !noticeShown)
+				pendingNotice = host.T("Hay una versión nueva (", "There is a new version (") + updater::latest()
+						+ host.T("): Ajustes > Sistema > Actualizaciones.", "): Settings > System > Updates.");
+			lastUpd = u;
+			if (!pendingNotice.empty() && menuOpen) {
+				vnba_menu_toast(pendingNotice.c_str(), 9);
+				pendingNotice.clear();
+				noticeShown = true;
+			}
+		}
 		// run one frame of the game
 		bool runFrame = running && !menuOpen && gameLoaded;
 		bool netWaiting = false;

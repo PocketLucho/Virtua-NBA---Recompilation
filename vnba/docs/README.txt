@@ -24,7 +24,8 @@ OPTIONS (Tab key or the menu)
 
 TROUBLESHOOTING
 - "Game code module not found": run BUILD_GAME.bat.
-- After updating the .exe to a new version: run BUILD_GAME.bat again.
+- If the menu says the game code can be improved: Settings > System >
+  Build the game code again (or run BUILD_GAME.bat).
 - Boot problems: delete data\vnba_boot_*.state (recreated with naomi.zip).
 
 REQUIREMENTS: 64-bit Windows 10/11 and a graphics card with OpenGL 4.3 or Vulkan 1.3.
@@ -38,6 +39,12 @@ unfiltered) and "Show FPS" (counter in the top-left corner).
 CONTROLS: keyboard Z X C V (buttons 1-4), Enter (Start), 5 (coin), arrows; gamepad A B X Y, Start,
 Back (coin), d-pad or stick. Change them in Settings > Controls: choose the input and press the
 new key or button (Esc cancels). "Restore default controls" goes back to the usual ones.
+
+UPDATES: Settings > System > Updates looks for a new version on GitHub. If there is one, press again
+to download it and once more to install it: the program closes, updates itself and opens again (your
+settings, save states and the built game are kept). "Check at start" tells you in the menu when a new
+version is out. If the new version improves the game code, the menu says so: use
+Settings > System > Build the game code again.
 
 ONLINE PLAY (2 players): in the launcher, "Online play".
 - The host chooses "Host a game" and gives their IP to the other player. Over the internet the

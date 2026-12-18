@@ -77,19 +77,17 @@ if [ $COMPILE_ONLY = 0 ]; then
 	[ -f roms/virnba.zip ] || [ -f virnba.zip ] || fail "No se encuentra roms/virnba.zip. Copia tu romset en la carpeta 'roms'." \
 		"roms/virnba.zip not found. Copy your romset to the 'roms' folder."
 	chmod +x VirtuaNBA-Recompiled 2>/dev/null || true
-	say "Generando el código C++ a partir de tu ROM..." "Generating C++ code from your ROM..."
+	say "Generando el código C++ a partir de tu ROM (la primera vez arranca la BIOS: unos minutos)..." "Generating C++ code from your ROM (the first time it boots the BIOS: a few minutes)..."
 	rm -rf builder/gen builder/obj && mkdir -p builder/gen
-	VNBA_AOT=1 VNBA_GENERATE=builder/gen VNBA_AOT_DUMP=builder/gen/dump.cpp VNBA_AOT_STATIC=builder/vnba_seeds.txt \
-	VNBA_AOT_STATIC_PTR=1 VNBA_AOT_STATIC_SZ1=1 ./VirtuaNBA-Recompiled || true
+	VNBA_AOT=1 VNBA_GENERATE=builder/gen VNBA_AOT_STATIC=builder/vnba_seeds.txt ./VirtuaNBA-Recompiled || true
 	[ -f builder/gen/aot_gen_table.cpp ] || fail "La generación ha fallado. La primera vez hace falta la BIOS naomi.zip en la carpeta 'data'." \
 		"Generation failed. The first time, the NAOMI BIOS naomi.zip is needed in the 'data' folder."
-	rm -f builder/gen/dump.cpp
 fi
 [ -f builder/gen/aot_gen_table.cpp ] || fail "No hay código generado en builder/gen." "No generated code in builder/gen."
 
 # ---------------------------------------------------------------- compile (no make needed)
 JOBS=$(nproc 2>/dev/null || echo 4)
-say "Compilando con ${CXXCMD[0]##*/} ($JOBS núcleos, de 3 a 20 minutos)..." "Compiling with ${CXXCMD[0]##*/} ($JOBS cores, 3 to 20 minutes)..."
+say "Compilando con ${CXXCMD[0]##*/} ($JOBS núcleos, unos minutos)..." "Compiling with ${CXXCMD[0]##*/} ($JOBS cores, a few minutes)..."
 rm -rf builder/obj && mkdir -p builder/obj
 CXXFLAGS=(-std=c++17 -O2 -fPIC -fno-strict-aliasing -fvisibility=hidden -w -DNDEBUG
 	-Ibuilder/sdk/core -Ibuilder/sdk/core/deps -Ibuilder/sdk/core/deps/nowide/include)

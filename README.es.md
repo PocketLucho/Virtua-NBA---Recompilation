@@ -5,7 +5,8 @@ Hecho por **Pocket_lucho** con Claude. [Read in English](README.md)
 
 El código máquina SH-4 del juego se traduce por adelantado a C++ (una función por bloque) y se compila
 a código nativo. El resto del hardware de NAOMI (gráficos PowerVR2, sonido AICA, controles Maple/JVS,
-cartucho) lo pone un fork de [Flycast](https://github.com/flyinghead/flycast).
+cartucho) lo emula el runtime propio del proyecto. El proyecto nació como fork de
+[Flycast](https://github.com/flyinghead/flycast); de Flycast solo queda su tabla de instrucciones SH-4.
 
 Si quieres apoyarme: https://buymeacoffee.com/pocket_lucho
 
@@ -41,6 +42,8 @@ añade `VirtuaNBA.sh` a Steam como juego que no es de Steam. Más detalles en `L
 ## Versiones
 
 Al subir una etiqueta `v*`, `.github/workflows/release.yml` compila los dos paquetes y los publica como release.
+La etiqueta queda dentro del programa y es lo que el actualizador compara con la última release; los nombres
+`VirtuaNBA-Recomp-win64.zip` y `VirtuaNBA-Recomp-linux-x64.tar.gz` no deben cambiar.
 
 ## Funciones
 
@@ -48,30 +51,33 @@ Al subir una etiqueta `v*`, `.github/workflows/release.yml` compila los dos paqu
 * Arranque sin BIOS con instantánea por región (Japón, EE. UU., Exportación, Corea) y selector de región.
 * **16:9 nativo**: la cámara genera la vista panorámica real (sin jugadores cortados en los bordes) y el HUD
   conserva sus proporciones 4:3; las pantallas 2D se centran rellenando los lados con los píxeles del borde.
-* Antialiasing FXAA (DirectX 11 / OpenGL) además del supermuestreo (resolución interna).
+* Antialiasing FXAA además del supermuestreo (resolución interna).
+* Suavizar imágenes 2D (logos y rótulos) y contador de FPS.
+* Gráficos OpenGL 4.3 o Vulkan 1.3 (Ajustes > Gráficos; si no hay Vulkan usa OpenGL).
 * Trucos integrados: reloj de partido infinito y reloj de posesión infinito.
-* Lanzador y menú de pausa propios (mismo diseño que Planet Harriers - Recomp): páginas Partida, Vídeo, Audio,
-  Trucos y Sistema, manejo con teclado y mando, en español e inglés. Los ajustes completos de Flycast siguen en
-  Sistema > Ajustes avanzados (asignar botones, juego online).
-* Ordenación de transparencias por píxel por defecto (reflejos del parqué correctos), con vuelta automática.
-* Juego online con el netcode de rollback GGPO de Flycast (experimental; los dos jugadores necesitan la misma
-  versión, el mismo romset y la misma opción de panorámico).
+* Lanzador y menú de pausa propios (mismo diseño que Planet Harriers - Recomp): páginas En red, Vídeo, Audio,
+  Controles y Sistema, manejo con teclado y mando, en español e inglés. Teclas y botones reasignables.
+* Ordenación de transparencias por píxel (reflejos del parqué correctos).
+* Juego en red para dos (lockstep con retardo de entrada, puerto UDP 19713; los dos necesitan el mismo juego
+  construido, la misma región y la misma opción de panorámico).
+* Actualizador integrado: Ajustes > Sistema > Actualizaciones busca la última versión en GitHub, la descarga y
+  la instala sobre la carpeta del programa (se conservan ajustes, estados guardados y el juego construido).
+  Puede buscar al iniciar. Si la versión nueva mejora el código del juego, el menú propone
+  Ajustes > Sistema > Reconstruir el código del juego.
 
 ## Compilar desde el código
 
 Ver [README.md](README.md#building-from-source) y [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md).
 Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 
-## Avance de la fase 2: VirtuaNBA-Native
+## El programa
 
-Los paquetes incluyen también `VirtuaNBA-Native` (`.exe` en Windows), el programa propio del proyecto:
-ventana, imagen OpenGL (16:9, FXAA), sonido, teclado/mando, archivo de ajustes (`vnba.ini`), estados
-guardados, trucos y los mismos menús. La emulación de la placa NAOMI es la propia del proyecto
-(`vnba/runtime`), dentro del programa; de Flycast solo queda su tabla de instrucciones SH-4 (y el
-programa constructor, `VirtuaNBA-Recompiled`). Necesita OpenGL 4.3. Usa el mismo `libvnba_game` /
-`vnba_game.dll` que genera el constructor. Aún no tiene: juego online, reasignar botones, Vulkan.
-Teclas: flechas, Z X C V (botones 1-4), Intro (start), 5 (moneda), Esc/Tab (menú), F11 (pantalla completa).
-Mando: A B X Y = botones 1-4, Back = moneda, Guide o Back+Start = menú.
+`VirtuaNBA-Recompiled` es el programa propio del proyecto (`vnba/native` + `vnba/runtime`): ventana, imagen
+OpenGL o Vulkan (16:9, FXAA), sonido, teclado/mando, archivo de ajustes (`vnba.ini`), estados guardados,
+trucos, juego en red, actualizador y menús, con la emulación propia de la placa NAOMI dentro. El paso del
+constructor usa el mismo programa (`VNBA_GENERATE`) y el generador de código propio (`core/vnba/gen`).
+Teclas: flechas, Z X C V (botones 1-4), Intro (start), 5 (moneda), Esc/Tab (menú), F11 (pantalla completa);
+se cambian en Ajustes > Controles. Mando: A B X Y = botones 1-4, Back = moneda, Guide o Back+Start = menú.
 
 ## Aspectos legales
 

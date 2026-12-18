@@ -5,7 +5,8 @@ Made by **Pocket_lucho** with Claude. [Leer en español](README.es.md)
 
 The game's SH-4 machine code is translated ahead of time into C++ (one function per basic block)
 and compiled to native code. The rest of the NAOMI hardware (PowerVR2 graphics, AICA sound,
-Maple/JVS input, cartridge) is provided by a fork of [Flycast](https://github.com/flyinghead/flycast).
+Maple/JVS input, cartridge) is emulated by the project's own runtime. The project started as a fork of
+[Flycast](https://github.com/flyinghead/flycast); of Flycast only the SH-4 opcode table remains.
 
 If you want to support me: https://buymeacoffee.com/pocket_lucho
 
@@ -42,12 +43,15 @@ The recompiled code is generated on your PC from your own ROM (see below).
 * Smooth 2D images (bilinear filtering for the logos and captions the game draws unfiltered) and an FPS counter.
 * Graphics API: OpenGL 4.3 or Vulkan 1.3 (Settings > Graphics; falls back to OpenGL if Vulkan is missing).
 * Built-in cheats: infinite game clock, infinite shot clock.
-* Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Game, Video, Audio, Cheats and
-  System, keyboard and gamepad navigation, Spanish and English. Flycast's full settings stay reachable from
-  System > Advanced settings (button mapping, online play).
-* Per-pixel transparency sorting by default (correct floor reflections), with automatic fallback.
-* Online play through Flycast's GGPO rollback netcode (experimental; both players need the same build,
-  the same romset and the same widescreen setting).
+* Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Online, Video, Audio, Controls and
+  System, keyboard and gamepad navigation, Spanish and English. Keys and gamepad buttons can be remapped.
+* Per-pixel transparency sorting (correct floor reflections).
+* Online play for two (lockstep with input delay, UDP port 19713; both players need the same built game,
+  region and widescreen setting).
+* Built-in updater: Settings > System > Updates checks the latest GitHub release, downloads it and installs
+  it over the program folder (settings, save states and the built game are kept). Optional check at start.
+  When a new version's code generator improves the game code, the menu suggests
+  Settings > System > Build the game code again.
 
 ## Getting started (Linux x86_64 / SteamOS)
 
@@ -60,13 +64,17 @@ Desktop Mode, then add `VirtuaNBA.sh` to Steam as a non-Steam game. See `README-
 
 Pushing a tag `v*` runs `.github/workflows/release.yml`, which builds both packages
 (`vnba/tools/package_windows.sh`, `vnba/tools/package_linux.sh`) and publishes them as a GitHub release.
+The tag is built into the program (`VNBA_VERSION`) and is what the updater compares against the latest
+release; the asset names `VirtuaNBA-Recomp-win64.zip` and `VirtuaNBA-Recomp-linux-x64.tar.gz` must not change.
+`core/vnba/gen/vnba_gen_version.h` is the code generator's version, stamped into each built game module;
+raise it when generated code changes so players are told to build the game again.
 
 ## Building from source
 
 ```bash
 git clone --recursive https://github.com/PocketLucho/Virtua-NBA---Recompilation
 cd Virtua-NBA---Recompilation
-# Windows package (engine + builder), cross-compiled from Linux:
+# Windows package (program + builder), cross-compiled from Linux:
 LLVM_MINGW=/path/to/llvm-mingw-20251104-ucrt-ubuntu-22.04-x86_64 vnba/tools/package_windows.sh
 # Linux package (see the script header for the apt dependencies):
 vnba/tools/package_linux.sh

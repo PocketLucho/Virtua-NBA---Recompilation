@@ -30,9 +30,16 @@ STEAMOS (Steam Deck / Legion Go S)
    El mando funciona directamente; el menú de configuración se abre con la tecla Tab
    o con el botón asignado en las opciones de controles.
 
-Este paquete no contiene nada del juego. libvnba_game.so y data/vnba_boot_*.state se
-generan con tus archivos: no los compartas. Licencia GPL v2 (basado en Flycast).
-Código fuente: https://github.com/PocketLucho/Virtua-NBA---Recompilation
+MENÚ Y OPCIONES: los mismos que en Windows (tecla Tab): gráficos OpenGL o Vulkan, panorámico 16:9,
+antialiasing, resolución interna, suavizar imágenes 2D, FPS, reasignar controles, trucos y juego en
+red para 2 jugadores (puerto 19713 UDP). Ver LEEME.txt del paquete de Windows o el README del proyecto.
 
-PRUEBA DE LA FASE 2 (experimental): ./VirtuaNBA-Native es el programa propio del proyecto, con
-los mismos menús. Usa el mismo libvnba_game.so. Aún sin juego online ni reasignar botones.
+ACTUALIZACIONES: Ajustes > Sistema > Actualizaciones busca una versión nueva en GitHub. Si la hay,
+pulsa otra vez para descargarla y otra más para instalarla: el programa se cierra, se actualiza y se
+vuelve a abrir (tu configuración, tus partidas guardadas y el juego construido se conservan).
+"Buscar al iniciar" avisa en el menú cuando hay una versión nueva. Si la versión nueva trae mejoras
+para el código del juego, el menú lo dice: usa Ajustes > Sistema > Reconstruir el código del juego.
+
+Este paquete no contiene nada del juego. libvnba_game.so y data/vnba_boot_*.state se
+generan con tus archivos: no los compartas. Licencia GPL v2 (nació de Flycast; hoy el programa es
+código propio del proyecto). Código fuente: https://github.com/PocketLucho/Virtua-NBA---Recompilation

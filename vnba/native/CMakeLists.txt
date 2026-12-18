@@ -17,7 +17,7 @@ else()
 	set(SDL_LIBS SDL2::SDL2)
 endif()
 
-add_executable(VirtuaNBA-Native WIN32 main.cpp vk_present.cpp netplay.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
+add_executable(VirtuaNBA-Native WIN32 main.cpp vk_present.cpp netplay.cpp updater.cpp ${ROOT}/core/ui/vnba/vnba_menu.cpp)
 
 # The emulated NAOMI (vnba/runtime) linked into the program (phase 2, milestone 6). OFF: loaded at
 # run time as a libretro core (vnba_core.so / .dll), as before.
@@ -31,10 +31,13 @@ if(VNBA_STATIC_RUNTIME)
 	target_compile_definitions(VirtuaNBA-Native PRIVATE VNBA_NETPLAY)
 endif()
 if(WIN32)
-	target_link_libraries(VirtuaNBA-Native PRIVATE ws2_32 iphlpapi)
+	target_link_libraries(VirtuaNBA-Native PRIVATE ws2_32 iphlpapi winhttp)
 endif()
 target_include_directories(VirtuaNBA-Native PRIVATE ${ROOT}/core ${ROOT}/core/ui/vnba ${ROOT}/core/deps/libretro-common/include ${ROOT}/core/deps/Vulkan-Headers/include)
 target_link_libraries(VirtuaNBA-Native PRIVATE ${SDL_LIBS} ${CMAKE_DL_LIBS})
+# the release this program belongs to (the GitHub tag, set by the release workflow); empty: a local build
+set(VNBA_VERSION "$ENV{VNBA_VERSION}" CACHE STRING "Release tag")
+target_compile_definitions(VirtuaNBA-Native PRIVATE VNBA_RELEASE_TAG="${VNBA_VERSION}")
 if(WIN32)
 	target_sources(VirtuaNBA-Native PRIVATE ${ROOT}/shell/windows/vnba/vnba.rc)
 	target_link_options(VirtuaNBA-Native PRIVATE -static)

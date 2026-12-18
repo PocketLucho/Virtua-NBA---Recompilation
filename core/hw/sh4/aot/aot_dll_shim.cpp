@@ -57,6 +57,10 @@ void DYNACALL write64(u32 addr, u64 data) { host.write64(addr, data); }
 extern u32 vnba_link[];
 static const volatile u32 kNoEpoch = 0xFFFFFFFFu;
 const volatile u32 *vnba_epoch = &kNoEpoch;
+// which generator wrote this module (core/vnba/gen/vnba_gen_version.h)
+extern const unsigned vnba_gen_version;
+VNBA_EXPORT unsigned vnba_game_gen_version() { return vnba_gen_version; }
+
 VNBA_EXPORT u32 *vnba_game_links(const volatile u32 *epoch)
 {
 	vnba_epoch = epoch;

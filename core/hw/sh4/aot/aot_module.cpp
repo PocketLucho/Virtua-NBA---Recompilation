@@ -18,6 +18,8 @@ static size_t tableCount;
 static VnbaGameInitFn moduleInit;
 typedef u32 *(*VnbaGameLinksFn)(const volatile u32 *epoch);
 static VnbaGameLinksFn moduleLinks;	// optional: modules from older builders have no block linking
+typedef unsigned (*VnbaGameGenVersionFn)();
+static VnbaGameGenVersionFn moduleGenVersion;	// optional too
 static std::string modulePath;
 static bool loaded;
 
@@ -97,6 +99,7 @@ static void load()
 	}
 	moduleInit = (VnbaGameInitFn)(void *)GetProcAddress(h, VNBA_GAME_INIT_SYMBOL);
 	moduleLinks = (VnbaGameLinksFn)(void *)GetProcAddress(h, "vnba_game_links");
+	moduleGenVersion = (VnbaGameGenVersionFn)(void *)GetProcAddress(h, "vnba_game_gen_version");
 #else
 	void *h = dlopen(modulePath.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (h == nullptr)
@@ -106,6 +109,7 @@ static void load()
 	}
 	moduleInit = (VnbaGameInitFn)dlsym(h, VNBA_GAME_INIT_SYMBOL);
 	moduleLinks = (VnbaGameLinksFn)dlsym(h, "vnba_game_links");
+	moduleGenVersion = (VnbaGameGenVersionFn)dlsym(h, "vnba_game_gen_version");
 #endif
 	if (moduleInit == nullptr)
 	{
@@ -160,4 +164,13 @@ u32 *aot_module_links(const volatile u32 *epoch)
 {
 	load();
 	return moduleInit != nullptr && moduleLinks != nullptr ? moduleLinks(epoch) : nullptr;
+}
+
+// Which generator wrote the game module: 0 = no module, 1 = before block linking, else its stamp
+extern "C" unsigned vnba_module_gen_version()
+{
+	load();
+	if (moduleInit == nullptr) return 0;
+	if (moduleGenVersion != nullptr) return moduleGenVersion();
+	return moduleLinks != nullptr ? 2 : 1;
 }
