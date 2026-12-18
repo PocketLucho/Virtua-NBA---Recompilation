@@ -252,14 +252,14 @@ const Profile& profile()
 {
 	static const Profile p = {
 		// names from vnba/game.env (NAOMI_GAME_*)
-		NAOMI_GAME_ID, NAOMI_GAME_TITLE, "Virtua NBA Recomp", { "VIRTUA", "NBA" }, 1, NAOMI_GAME_EXE,
+		NAOMI_GAME_ID, NAOMI_GAME_TITLE, "Virtua NBA Recomp", { "VIRTUA", "NBA" }, 1, { 0, 0 }, 0, NAOMI_GAME_EXE,
 		NAOMI_GAME_ROM_ZIP, kSets, (int)std::size(kSets), 0x0b000000,
 		NAOMI_GAME_BIOS_ZIP, kNaomiBios, kNaomiBiosCount, kNaomiBiosSize,
 		0x0C020500, 0x0C020000, 0x0C220000, kBiosWindows, (int)std::size(kBiosWindows),
-		kButtons, (int)std::size(kButtons),
+		kButtons, (int)std::size(kButtons), 0,
 		NAOMI_GAME_REPO, NAOMI_GAME_PKG "-win64.zip", NAOMI_GAME_PKG "-linux-x64.tar.gz",
 		"CONSTRUIR_JUEGO.bat", "build_game.sh",
-		kCheats, (int)std::size(kCheats), true, applyPatches, runHook,
+		kCheats, (int)std::size(kCheats), true, applyPatches, runHook, nullptr, nullptr, 0,
 	};
 	return p;
 }
