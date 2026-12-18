@@ -259,7 +259,7 @@ const Profile& profile()
 		kButtons, (int)std::size(kButtons), 0,
 		NAOMI_GAME_REPO, NAOMI_GAME_PKG "-win64.zip", NAOMI_GAME_PKG "-linux-x64.tar.gz",
 		"CONSTRUIR_JUEGO.bat", "build_game.sh",
-		kCheats, (int)std::size(kCheats), true, applyPatches, runHook, nullptr, nullptr, 0,
+		kCheats, (int)std::size(kCheats), true, applyPatches, runHook, nullptr, nullptr, nullptr, 0,
 	};
 	return p;
 }
