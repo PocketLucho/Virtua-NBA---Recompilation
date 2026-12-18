@@ -1,13 +1,3 @@
-[submodule "core/deps/SDL"]
-	path = base/core/deps/SDL
-	url = https://github.com/libsdl-org/SDL.git
-[submodule "core/deps/libchdr"]
-	path = base/core/deps/libchdr
-	url = https://github.com/flyinghead/libchdr.git
-	ignore = dirty
-[submodule "core/deps/Vulkan-Headers"]
-	path = base/core/deps/Vulkan-Headers
-	url = https://github.com/KhronosGroup/Vulkan-Headers.git
-[submodule "core/deps/VulkanMemoryAllocator"]
-	path = base/core/deps/VulkanMemoryAllocator
-	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+[submodule "base"]
+	path = base
+	url = https://github.com/PocketLucho/DC-PC-Base-comun.git

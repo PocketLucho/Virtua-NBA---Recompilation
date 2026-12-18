@@ -85,8 +85,9 @@ cmake -S base/program -B build -G Ninja -DNAOMI_GAME_DIR=$PWD/vnba -DCMAKE_BUILD
 ## Repository layout
 
 * `base/` — the common base of the NAOMI recompilations (runtime, code generator, program, menus, online
-  play, updater, builder templates, packaging): see [base/README.md](base/README.md). It will move to its
-  own repository and come back here as a git submodule, shared with The House of the Dead 2 - Recomp.
+  play, updater, builder templates, packaging): see [base/README.md](base/README.md). It lives in its
+  own repository, here as the git submodule [DC-PC-Base-comun](https://github.com/PocketLucho/DC-PC-Base-comun),
+  shared with The House of the Dead 2 - Recomp (clone with `--recursive`, or `git submodule update --init --recursive`).
 * `vnba/` — what is Virtua NBA's own: `game.env` (names), `game/game.cpp` (the game's profile: ROM sets,
   entry point, inputs, cheats, the native widescreen patches), `seeds.txt`, `res/` (icon), `docs/`, `tools/`.
 

@@ -73,8 +73,9 @@ Historial de desarrollo: [vnba/docs/STATUS.es.md](vnba/docs/STATUS.es.md).
 ## Estructura del repositorio
 
 * `base/`: la base común de las recompilaciones de NAOMI (runtime, generador de código, programa, menús, juego
-  en red, actualizador, plantillas del constructor y empaquetado); ver [base/README.md](base/README.md). Pasará a
-  su propio repositorio y volverá aquí como submódulo de git, compartida con The House of the Dead 2 - Recomp.
+  en red, actualizador, plantillas del constructor y empaquetado); ver [base/README.md](base/README.md). Está en
+  su propio repositorio, aquí como submódulo de git [DC-PC-Base-comun](https://github.com/PocketLucho/DC-PC-Base-comun),
+  compartido con The House of the Dead 2 - Recomp (clonar con `--recursive` o `git submodule update --init --recursive`).
 * `vnba/`: lo propio de Virtua NBA: `game.env` (nombres), `game/game.cpp` (el perfil del juego: ROMs, punto de
   entrada, controles, trucos, parches del panorámico nativo), `seeds.txt`, `res/` (icono), `docs/`, `tools/`.
 
