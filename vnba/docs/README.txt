@@ -35,8 +35,9 @@ SLOW COMPUTERS: the first time you play, the program measures the speed. Below 4
 off "Accurate transparency" and lowers the internal resolution to 1.5x; if it is still slow, to
 1x. It shows a notice on screen; change it back in Settings > Video.
 
-GRAPHICS: OpenGL (default) or Vulkan. Choose it in Settings > Graphics; it applies the next time
-the program starts. If Vulkan is not available on the computer, the program uses OpenGL.
+GRAPHICS: OpenGL (default), Vulkan or DirectX 11 (Windows). Choose it in Settings > Graphics; it
+applies the next time the program starts. If the chosen one is not available on the computer, the
+program uses OpenGL and writes the reason to data\graphics.log. On Intel GPUs DirectX 11 is usually faster.
 
 Also in Settings > Video: "Smooth 2D images" (filters the logos and captions the game draws
 unfiltered) and "Show FPS" (counter in the top-left corner).

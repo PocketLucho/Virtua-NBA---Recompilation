@@ -41,7 +41,7 @@ The recompiled code is generated on your PC from your own ROM (see below).
   keeps its 4:3 proportions; 2D screens are pillarboxed with stretched edge pixels.
 * FXAA antialiasing on top of supersampling (internal resolution).
 * Smooth 2D images (bilinear filtering for the logos and captions the game draws unfiltered) and an FPS counter.
-* Graphics API: OpenGL 4.3 or Vulkan 1.3 (Settings > Graphics; falls back to OpenGL if Vulkan is missing).
+* Graphics API: OpenGL 4.3, Vulkan 1.3 or DirectX 11 on Windows (Settings > Graphics; falls back to OpenGL if the chosen one is missing).
 * Built-in cheats: infinite game clock, infinite shot clock.
 * Own launcher and pause menu (same design as Planet Harriers - Recomp): pages Online, Video, Audio, Controls and
   System, keyboard and gamepad navigation, Spanish and English. Keys and gamepad buttons can be remapped.
@@ -102,8 +102,8 @@ Technical documentation: [vnba/docs/TECHNICAL.md](vnba/docs/TECHNICAL.md). Devel
 Vulkan presentation (16:9, FXAA), audio, keyboard/gamepad, settings file (`vnba.ini`), save states, cheats and
 menus, with the project's own NAOMI board emulation linked in. The builder step uses the same program
 (`VNBA_GENERATE`) and the project's own code generator (`base/core/vnba/gen`). Of Flycast only the SH-4 opcode
-table remains. Needs OpenGL 4.3 or Vulkan 1.3. The own renderer exists in both APIs (`base/core/vnba/render/vnba_gl.cpp`,
-`vnba_vk.cpp`; Vulkan shaders in `base/core/vnba/render/vk`, SPIR-V rebuilt with `base/tools/vk_shaders.py`).
+table remains. Needs OpenGL 4.3, Vulkan 1.3 or Direct3D 11. The own renderer exists in the three APIs (`base/core/vnba/render/vnba_gl.cpp`,
+`vnba_vk.cpp`, `vnba_d3d11.cpp`; Vulkan shaders in `base/core/vnba/render/vk`, SPIR-V rebuilt with `base/tools/vk_shaders.py`).
 Online play for two (Settings > Online / launcher "Online play"): lockstep with input delay over UDP
 (`base/program/netplay.cpp`, port 19713); the host's fresh start is sent to the guest and both load it.
 Keys: arrows, Z X C V (buttons 1-4), Enter (start), 5 (coin), Esc/Tab (menu), F11 (fullscreen); reassignable in

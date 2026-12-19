@@ -24,6 +24,19 @@
 - **Build de Windows** por compilación cruzada (llvm-mingw, clang 21) del frontend standalone
   de Flycast con el AOT dentro.
 
+## Novedades (2026-12-19) — DirectX 11 (Windows)
+
+- Tercer motor gráfico, **DirectX 11** (Ajustes > Gráficos: OpenGL → Vulkan → DirectX 11), pensado para tarjetas
+  Intel en Windows, donde su controlador suele rendir más que el de OpenGL. Es el mismo renderizador
+  (`base/core/vnba/render/vnba_d3d11.cpp`): A-buffer por píxel con vistas de acceso desordenado, modo rápido de
+  transparencias, volúmenes modificadores con stencil, niebla, paletas, render a textura, profundidad nativa.
+  Las tiras de triángulos se convierten en listas con el último vértice primero (Direct3D toma el sombreado
+  plano del primero). Los shaders HLSL se compilan al arrancar con d3dcompiler_47.dll; si algo falla, se usa
+  OpenGL y el motivo queda en `data/graphics.log`. Si un arranque con Vulkan o DirectX 11 se cae antes de mostrar
+  el juego (marca `data/graphics_starting`), el siguiente usa OpenGL solo.
+- Probado aquí solo en compilación (mingw) y con el compilador HLSL de glslang: Wine no funciona en este
+  entorno. La prueba real es en Windows.
+
 ## Novedades (2026-12-18, noche) — rendimiento en tarjetas lentas (Intel)
 
 - **"Transparencias precisas" ya funciona**: antes la opción se ignoraba y siempre se ordenaba por píxel.

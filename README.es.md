@@ -53,7 +53,7 @@ La etiqueta queda dentro del programa y es lo que el actualizador compara con la
   conserva sus proporciones 4:3; las pantallas 2D se centran rellenando los lados con los píxeles del borde.
 * Antialiasing FXAA además del supermuestreo (resolución interna).
 * Suavizar imágenes 2D (logos y rótulos) y contador de FPS.
-* Gráficos OpenGL 4.3 o Vulkan 1.3 (Ajustes > Gráficos; si no hay Vulkan usa OpenGL).
+* Gráficos OpenGL 4.3, Vulkan 1.3 o DirectX 11 en Windows (Ajustes > Gráficos; si el elegido no está, usa OpenGL).
 * Trucos integrados: reloj de partido infinito y reloj de posesión infinito.
 * Lanzador y menú de pausa propios (mismo diseño que Planet Harriers - Recomp): páginas En red, Vídeo, Audio,
   Controles y Sistema, manejo con teclado y mando, en español e inglés. Teclas y botones reasignables.

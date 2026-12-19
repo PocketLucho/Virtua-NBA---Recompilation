@@ -36,8 +36,9 @@ EQUIPOS LENTOS: la primera vez que juegas, el programa mide la velocidad. Si va 
 de 45 FPS desactiva "Transparencias precisas" y baja la resolución interna a 1,5x; si sigue
 lento, la baja a 1x. Lo avisa en pantalla y se puede cambiar en Ajustes > Vídeo.
 
-GRÁFICOS: OpenGL (por defecto) o Vulkan. Se elige en Ajustes > Gráficos y se aplica al volver a
-abrir el programa. Si Vulkan no está disponible en el equipo, el programa usa OpenGL.
+GRÁFICOS: OpenGL (por defecto), Vulkan o DirectX 11 (Windows). Se elige en Ajustes > Gráficos y
+se aplica al volver a abrir el programa. Si el elegido no está disponible en el equipo, el programa
+usa OpenGL y anota el motivo en data\graphics.log. En tarjetas Intel, DirectX 11 suele ir mejor.
 
 En Ajustes > Vídeo también: "Suavizar imágenes 2D" (filtra los logos y rótulos que el juego
 dibuja sin suavizar) y "Mostrar FPS" (contador en la esquina superior izquierda).
